@@ -1,0 +1,8 @@
+build/
+__pycache__/
+*.z64
+*.bin
+*.iso
+*.cue
+*.exe
+*.EXE

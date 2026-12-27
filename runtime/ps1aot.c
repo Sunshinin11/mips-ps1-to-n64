@@ -1,0 +1,45 @@
+#include <libdragon.h>
+#include "ps1aot.h"
+
+Ps1Cpu ps1aot_cpu;
+void ps1aot_asm_call(Ps1Cpu *cpu, const void *code);
+
+/* 8 KB de alinhamento: o endereco fisico e o virtual caem nas mesmas linhas do cache de dados */
+static uint8_t s_scratchpad[4096] __attribute__((aligned(8192)));
+
+void ps1aot_init(void) {
+    disable_interrupts();
+    C0_WRITE_PAGEMASK(0);
+    for (int i = 0; i < 32; i++) {               /* nenhuma entrada antiga pode casar com a nossa */
+        C0_WRITE_ENTRYHI(0x80000000u + (uint32_t)i * 0x2000u);
+        C0_WRITE_ENTRYLO0(C0_ENTRYLO_GLOBAL);
+        C0_WRITE_ENTRYLO1(C0_ENTRYLO_GLOBAL);
+        C0_WRITE_INDEX(i);
+        C0_TLBWI();
+    }
+    data_cache_hit_writeback_invalidate(s_scratchpad, sizeof s_scratchpad);
+    C0_WRITE_ENTRYHI(0x1F800000u);
+    C0_WRITE_ENTRYLO0(((PhysicalAddr(s_scratchpad) >> 12) << 6) | (3u << 3) | C0_ENTRYLO_DIRTY | C0_ENTRYLO_VALID | C0_ENTRYLO_GLOBAL);
+    C0_WRITE_ENTRYLO1(C0_ENTRYLO_GLOBAL);
+    C0_WRITE_INDEX(0);
+    C0_TLBWI();
+    C0_WRITE_ENTRYHI(0);
+    enable_interrupts();
+}
+
+void ps1aot_load(uint32_t dst, const void *src, uint32_t size) {
+    const uint8_t *s = src;
+    for (uint32_t i = 0; i < size; i += 4, s += 4)
+        ps1_w32(dst + i, s[0] | s[1] << 8 | s[2] << 16 | (uint32_t)s[3] << 24);
+}
+
+void ps1aot_bind(const uint32_t *table) {
+    for (; table[0]; table += 2) ps1_w32(table[0], table[1]);
+}
+
+uint32_t ps1aot_call(uint32_t address, uint32_t sp, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3) {
+    uint32_t *r = ps1aot_cpu.gpr;
+    r[4] = a0; r[5] = a1; r[6] = a2; r[7] = a3; r[29] = sp;
+    ps1aot_asm_call(&ps1aot_cpu, (const void *)ps1_r32(address));
+    return r[2];
+}

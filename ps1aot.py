@@ -1,0 +1,525 @@
+#!/usr/bin/env python3
+"""ps1aot: traduz codigo MIPS do PS1 (R3000A) para assembly do VR4300 (Nintendo 64), instrucao por instrucao.
+
+O VR4300 executa as mesmas instrucoes do R3000A, com os mesmos registradores. A RAM do jogo fica no endereco original
+(0x80000000), entao lw/sw e as contas passam sem mudanca. So muda o que precisa mudar:
+  - lb/lbu/lh/lhu/sb/sh: a RAM guarda palavras em big-endian, entao o endereco de bytes e meias-palavras e trocado (^3, ^2).
+    Quando o alinhamento da base e conhecido (pilha, constantes, ponteiros que tambem fazem lw/sw), a troca e feita aqui,
+    no deslocamento, sem custo; senao sao 1 ou 2 instrucoes a mais.
+  - $gp do jogo e constante por imagem: vira endereco absoluto (a libdragon usa o $gp de verdade nas interrupcoes).
+  - chamadas para outra imagem ou por ponteiro: a primeira palavra de cada funcao, na RAM do jogo, passa a guardar o
+    endereco do codigo nativo (tabela no fim do .S, gravada quando a imagem e ativada).
+
+Nao traduz GTE (COP2), COP0, syscall nem lwl/lwr/swl/swr: funcoes que usam isso ficam em C e sao chamadas pela tabela.
+"""
+import re, struct, sys, collections
+
+class Aot:
+    """Uma imagem (executavel ou modulo) a traduzir.
+    setsp: endereco do SetSp da PsyQ, se houver; resident: tudo abaixo dele pertence a imagem sempre presente (chamadas para la
+    saem pela tabela, nunca sao erro); rt: prefixo das rotinas de apoio em assembly."""
+    def __init__(s, name, data, base, gp=None, setsp=None, resident=0, rt='ps1aot'):
+        s.n, s.d, s.b, s.gp, s.setsp, s.resident, s.rt = name, data, base, gp, setsp, resident, rt
+        s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
+    table_prefix = 'ps1aot'
+    light = staticmethod(lambda sym: True)       # True: a funcao C so precisa de a0-a3, pilha e v0/v1
+    def w(s, a): return struct.unpack_from('<I', s.d, a - s.b)[0]
+    def inimg(s, a): return s.b <= a <= s.b + len(s.d) - 4
+
+    # efeito de uma instrucao: (le, escreve)
+    @staticmethod
+    def rw(i):
+        op, rs, rt, rd, fn = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31, i & 63
+        if i == 0: return (), ()
+        if op == 0:
+            if fn in (0, 2, 3): return (rt,), (rd,)
+            if fn == 8: return (rs,), ()
+            if fn == 9: return (rs,), (rd,)
+            if fn in (12, 13): return (), ()
+            if fn in (16, 18): return (), (rd,)
+            if fn in (17, 19): return (rs,), ()
+            if fn in (24, 25, 26, 27): return (rs, rt), ()
+            return (rs, rt), (rd,)
+        if op == 1: return (rs,), ((31,) if rt & 16 else ())
+        if op == 2: return (), ()
+        if op == 3: return (), (31,)
+        if op in (4, 5): return (rs, rt), ()
+        if op in (6, 7): return (rs,), ()
+        if op == 15: return (), (rt,)
+        if 8 <= op < 15: return (rs,), (rt,)
+        if 0x20 <= op < 0x28: return (rs,), (rt,)
+        if 0x28 <= op < 0x30: return (rs, rt), ()
+        return None
+    @staticmethod
+    def is_branch(i):
+        op = i >> 26
+        return op in (1, 2, 3, 4, 5, 6, 7) or (op == 0 and i & 63 in (8, 9))
+    def target(s, x, i):
+        op = i >> 26
+        if op in (2, 3): return (x + 4 & 0xF0000000) | (i & 0x3FFFFFF) << 2
+        return x + 4 + (((i & 0xFFFF) ^ 0x8000) - 0x8000) * 4
+
+    def jump_table(s, x):
+        """jr rX com rX lido de uma tabela constante: lui r,hi / (addiu r,r,lo) / addu r,r,idx / lw rX,lo(r)"""
+        rx = s.w(x) >> 21 & 31; se = lambda v: ((v & 0xFFFF) ^ 0x8000) - 0x8000
+        for y in range(x - 4, x - 64, -4):
+            if not s.inimg(y): break
+            j = s.w(y)
+            if j >> 26 == 0x23 and (j >> 16 & 31) == rx:
+                regs = {j >> 21 & 31}; lo = {r: se(j) for r in regs}
+                for z in range(y - 4, y - 512, -4):
+                    if not s.inimg(z): break
+                    k = s.w(z); a, b, d = k >> 21 & 31, k >> 16 & 31, k >> 11 & 31
+                    if k >> 26 == 0 and k & 63 == 33 and d in regs:
+                        v = lo.pop(d); regs.discard(d)
+                        for r in (a, b): regs.add(r); lo[r] = v
+                    elif k >> 26 == 9 and b in regs and a == b: lo[b] += se(k)
+                    elif k >> 26 == 15 and b in regs:
+                        t = ((k & 0xFFFF) << 16) + lo[b] & 0xFFFFFFFF; o = []
+                        while s.inimg(t) and s.inimg(s.w(t)) and s.w(t) & 3 == 0: o.append(s.w(t)); t += 4
+                        if o: return o
+                        regs.discard(b)
+                    elif b in regs and k >> 26 == 0x23: regs.discard(b)
+                    if not regs: break
+                return []
+            if rx in (s.rw(j) or ((), ()))[1]: return []
+        return []
+
+    def translate(s, funcs, keep, entries_c):
+        """funcs: {addr: size}; keep: enderecos que ficam em C; entries_c: {addr: simbolo C} (funcoes C desta imagem)"""
+        code = set()
+        for a, z in funcs.items():
+            if a not in keep:
+                code.update(x for x in range(a, a + z, 4) if s.inimg(x))
+        for a in keep:
+            code.difference_update(range(a, a + funcs.get(a, 0), 4))
+        s.code = code; L = sorted(code); s.starts = set(funcs)
+        labels = {a for a in funcs if a in code}; s.entries = set(labels)
+        slots = set(); s.jt = set()
+        for x in L:
+            i = s.w(x)
+            if s.is_branch(i):
+                slots.add(x + 4)
+                op = i >> 26
+                if op == 0:
+                    if i & 63 == 8 and (i >> 21 & 31) != 31:
+                        jt = [t for t in s.jump_table(x) if t in code]
+                        if not jt: s.stat['jr sem tabela'] += 1; s.badjr.append(x); print(s.n, 'jr sem tabela em %08x' % x, file=sys.stderr)
+                        s.jt.update(jt)
+                else:
+                    t = s.target(x, i)
+                    if t in code: labels.add(t)
+        labels |= s.jt; s.labels = labels
+        s.liveness(L); s.align(L)
+        # emissao
+        slot_label = []; prev = None; o = s.out; hz = -9
+        for n, x in enumerate(L):
+            i = s.w(x)
+            if prev is not None and x != prev + 4 or prev is None:
+                if prev is not None and not s.ended(prev): s.jump_out(prev + 4)
+            if x in s.starts and (prev is None or x != prev + 4 or s.ended(prev)): o.append('#F %08X' % x)
+            prev = x
+            if x in slots and x - 4 in code:
+                if x in labels: slot_label.append(x)
+                continue
+            if x in labels: o.append('L_%08X:' % x)
+            if s.is_branch(i): s.branch(x, i)
+            else:
+                if i == 0:
+                    p = [s.w(y) for y in (x - 4, x - 8) if y in code]
+                    if any(q >> 26 == 0 and q & 63 in (16, 18) for q in p): o.append('nop')
+                    else: s.stat['nop fora'] += 1
+                    continue
+                s.plain(x, i, o)
+        if prev is not None and not s.ended(prev): s.jump_out(prev + 4)
+        for x in slot_label:                       # rotulo no meio de um delay slot: copia separada
+            o.append('#F %08Xs' % x); o.append('L_%08X:' % x)
+            i = s.w(x)
+            if i: s.plain(x, i, o)
+            s.jump_out(x + 4)
+        # funcoes em C desta imagem, chamaveis do assembly
+        ctable = []
+        for a, sym in sorted(entries_c.items()):
+            light = s.light(sym)
+            o.append('#F %08Xt' % a); o.append('T_%08X:' % a)
+            o.append('lui $1,%%hi(%s); j %s; addiu $1,$1,%%lo(%s)' % (sym, s.rt + ('_thunk_native' if light else '_thunk_c'), sym))
+            ctable.append(a)
+        s.table = [(a, 'L_%08X' % a) for a in sorted(s.entries | s.jt)] + [(a, 'T_%08X' % a) for a in ctable]
+
+    def ended(s, x):
+        """x e o delay slot de um salto sem volta?"""
+        y = x - 4
+        if y not in s.code: return False
+        i = s.w(y); op = i >> 26
+        return op == 2 or (op == 0 and i & 63 == 8) or (op == 4 and (i >> 16 & 0x3FF) == 0)
+    def jump_out(s, t):
+        if t in s.code: s.out.append('b L_%08X; nop' % t); s.labels_check(t)
+        elif s.inimg(t) or t < s.resident: s.out.append('lui $1,0x%x; lw $1,%d($1); jr $1; nop' % s.hilo(t)); s.need.add(t)
+    def labels_check(s, t):
+        if t not in s.labels: raise SystemExit('%s: rotulo ausente %08x' % (s.n, t))
+    @staticmethod
+    def hilo(a): return (a + 0x8000 >> 16) & 0xFFFF, ((a & 0xFFFF) ^ 0x8000) - 0x8000
+
+    # ---------------------------------------------- analises
+    def succ(s, x):
+        """sucessores de x (x fora de delay slot); saltos ja incluem o slot"""
+        i = s.w(x)
+        if not s.is_branch(i): return [x + 4] if x + 4 in s.code else None
+        op = i >> 26
+        if op == 0: return None if i & 63 == 8 else 'call'
+        if op == 3 or (op == 1 and (i >> 16 & 16)): return 'call'
+        t = s.target(x, i)
+        if t not in s.code: return None
+        if op == 2 or (op == 4 and (i >> 16 & 0x3FF) == 0): return [t]
+        return [t, x + 8] if x + 8 in s.code else None
+    ALLREGS = 0xFFFFFFFE & ~(1 << 1)              # tudo vivo, menos $at
+    def liveness(s, L):
+        live = {}; pend = list(reversed(L)); inq = set(pend); preds = collections.defaultdict(list)
+        slot = {x + 4 for x in L if s.is_branch(s.w(x))}
+        s.isslot = slot
+        for x in L:
+            sc = s.succ(x)
+            for t in (sc if isinstance(sc, list) else [x + 8] if sc == 'call' else []): preds[t].append(x)
+        def step(i, v):
+            e = s.rw(i)
+            if e is None: return 0xFFFFFFFF
+            for r in e[1]: v &= ~(1 << r)
+            for r in e[0]: v |= 1 << r
+            return v
+        while pend:
+            x = pend.pop(); inq.discard(x)
+            i = s.w(x); sc = s.succ(x)
+            if sc is None or sc == 'call': v = s.ALLREGS
+            else:
+                v = 0
+                for t in sc: v |= live.get(t, 0)
+            if s.is_branch(i) and x + 4 in s.code: 
+                v2 = step(s.w(x + 4), v); v = v2
+            v = step(i, v)
+            if live.get(x) != v:
+                live[x] = v
+                for p in preds[x]:
+                    if p not in inq: inq.add(p); pend.append(p)
+        s.live = live
+    def live_after(s, x):
+        i = s.w(x)
+        if x in s.isslot: return s.ALLREGS      # tratado a parte
+        sc = s.succ(x)
+        if isinstance(sc, list):
+            v = 0
+            for t in sc: v |= s.live.get(t, 0xFFFFFFFF)
+            return v
+        return s.ALLREGS
+
+    def align(s, L):
+        """valor modulo 4 de cada registrador antes de cada instrucao (None = desconhecido), para frente e para tras"""
+        def se(v): return ((v & 0xFFFF) ^ 0x8000) - 0x8000
+        def step(i, st):
+            op, rs, rt, rd, fn = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31, i & 63
+            st = dict(st)
+            if op in (0x23, 0x2B): st[rs] = -se(i) & 3
+            e = s.rw(i)
+            if e is None: return {29: 0, 0: 0}
+            v = None; d = e[1][0] if e[1] else None
+            g = st.get
+            if op == 15: v = 0
+            elif op in (8, 9): v = None if g(rs) is None else (g(rs) + se(i)) & 3
+            elif op == 13: v = (g(rs) | i & 3) if g(rs) is not None else None
+            elif op == 12: v = 0 if i & 3 == 0 else (g(rs) & i & 3 if g(rs) is not None else None)
+            elif op == 0:
+                sa = i >> 6 & 31
+                if fn == 0: v = 0 if sa >= 2 else (None if g(rt) is None else g(rt) << sa & 3)
+                elif fn in (32, 33): v = None if g(rs) is None or g(rt) is None else (g(rs) + g(rt)) & 3
+                elif fn in (34, 35): v = None if g(rs) is None or g(rt) is None else (g(rs) - g(rt)) & 3
+                elif fn == 37: v = None if g(rs) is None or g(rt) is None else g(rs) | g(rt)
+            if d is not None:
+                if v is None: st.pop(d, None)
+                else: st[d] = v
+            st[0] = 0; st[29] = 0
+            return st
+        s.astep = step
+        IN = {}; base = {0: 0, 29: 0}
+        starts = [x for x in L if x in s.entries or x in s.jt or (x - 4 not in s.code and x not in s.isslot)]
+        for x in starts: IN[x] = dict(base)
+        work = list(starts)
+        KEEPS = [16, 17, 18, 19, 20, 21, 22, 23, 29, 30, 0]
+        while work:
+            x = work.pop(); st = IN[x]; i = s.w(x)
+            o = step(i, st)
+            if s.is_branch(i) and x + 4 in s.code: o = step(s.w(x + 4), o)
+            sc = s.succ(x)
+            if sc == 'call':
+                o = {r: o[r] for r in KEEPS if r in o}; sc = [x + 8] if x + 8 in s.code else []
+            for t in sc or []:
+                if t in s.entries: continue        # pode entrar por fora: fica o minimo
+                if t not in IN: IN[t] = dict(o); work.append(t)
+                else:
+                    m = {r: v for r, v in IN[t].items() if o.get(r, None) == v}
+                    if m != IN[t]: IN[t] = m; work.append(t)
+        s.IN = IN
+        # para tras: em todos os caminhos adiante o registrador e base de lw/sw antes de mudar
+        TOP = 'T'; ANT = {}
+        preds = collections.defaultdict(list)
+        for x in L:
+            if x in s.isslot: continue
+            sc = s.succ(x)
+            for t in (sc if isinstance(sc, list) else [x + 8] if sc == 'call' else []): preds[t].append(x)
+        def bstep(i, a):
+            a = dict(a); e = s.rw(i)
+            if e is None: return {}
+            for r in e[1]: a.pop(r, None)
+            op, rs = i >> 26, i >> 21 & 31
+            if op in (0x23, 0x2B): a[rs] = -se(i) & 3
+            return a
+        s.bstep = bstep
+        nodes = [x for x in L if x not in s.isslot]; work = nodes[:]; inq = set(work)
+        while work:
+            x = work.pop(); inq.discard(x); i = s.w(x); sc = s.succ(x)
+            if sc is None: a = {}
+            elif sc == 'call':
+                a = ANT.get(x + 8, TOP)
+                a = TOP if a is TOP else {r: v for r, v in a.items() if r in KEEPS}
+            else:
+                a = TOP
+                for t in sc:
+                    b = ANT.get(t, TOP)
+                    if b is TOP: continue
+                    a = dict(b) if a is TOP else {r: v for r, v in a.items() if b.get(r) == v}
+            if a is TOP: a = {}
+            if s.is_branch(i) and x + 4 in s.code: a = bstep(s.w(x + 4), a)
+            a = bstep(i, a)
+            if ANT.get(x) != a:
+                old = ANT.get(x)
+                if old is not None and not set(a.items()) <= set(old.items()): 
+                    a = {r: v for r, v in a.items() if old.get(r) == v}
+                    if a == old: continue
+                ANT[x] = a
+                for p in preds[x]:
+                    if p not in inq: inq.add(p); work.append(p)
+        s.ANT = ANT
+    def mod4(s, x, r):
+        if r in (0, 29): return 0
+        if x in s.isslot and x - 4 in s.code:
+            st = s.IN.get(x - 4)
+            if st is None: return None
+            return s.astep(s.w(x - 4), st).get(r)
+        st = s.IN.get(x, {}); v = st.get(r)
+        if v is None: v = s.ANT.get(x, {}).get(r)
+        return v
+
+    # ---------------------------------------------- emissao
+    NAME = {0x20: 'lb', 0x21: 'lh', 0x23: 'lw', 0x24: 'lbu', 0x25: 'lhu', 0x28: 'sb', 0x29: 'sh', 0x2B: 'sw'}
+    def fix(s, i):
+        """instrucao unica equivalente no VR4300 (sem excecao de estouro)"""
+        op, fn = i >> 26, i & 63
+        if op == 8: return i ^ (8 ^ 9) << 26
+        if op == 0 and fn in (32, 34): return i | 1
+        return i
+    def memseq(s, x, i, scratch):
+        """(prefixo, instrucao final) de um acesso a memoria; None se for uma instrucao so igual"""
+        op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
+        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = {'b': 3, 'h': 2, 'w': 0}[nm[1]]
+        tmp = rt if op < 0x28 and rt else scratch
+        if rs == 28:
+            if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
+            a = s.gp + off & 0xFFFFFFFF; a ^= flip; hi, lo = s.hilo(a)
+            if tmp is None: return False
+            return ['lui $%d,0x%x' % (tmp, hi)], '%s $%d,%d($%d)' % (nm, rt, lo, tmp)
+        if not flip: return [], '%s $%d,%d($%d)' % (nm, rt, off, rs)
+        m = s.mod4(x, rs)
+        if m is not None:
+            e = m + off & 3; no = off + ((e ^ flip) - e)
+            if -32768 <= no <= 32767: s.stat['alinhado'] += 1; return [], '%s $%d,%d($%d)' % (nm, rt, no, rs)
+        s.stat['trocado'] += 1
+        if tmp is None: return False
+        if off & 3 == 0: return ['xori $%d,$%d,%d' % (tmp, rs, flip)], '%s $%d,%d($%d)' % (nm, rt, off, tmp)
+        return ['addiu $%d,$%d,%d' % (tmp, rs, off), 'xori $%d,$%d,%d' % (tmp, tmp, flip)], '%s $%d,0($%d)' % (nm, rt, tmp)
+    def dead(s, live, *avoid):
+        for r in (1, 25, 24, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2):
+            if not live >> r & 1 and r not in avoid: return r
+        return None
+    def seq(s, x, i, live):
+        """lista de instrucoes de uma instrucao que nao e salto"""
+        op = i >> 26
+        if op in s.NAME:
+            rs, rt = i >> 21 & 31, i >> 16 & 31
+            r = s.memseq(x, i, s.dead(live, rt))
+            if r is False: raise SystemExit('%s: sem registrador livre em %08x' % (s.n, x))
+            return r[0] + [r[1]]
+        rs = i >> 21 & 31
+        if rs == 28 and op in (8, 9):              # endereco relativo ao $gp
+            if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
+            a = s.gp + (((i & 0xFFFF) ^ 0x8000) - 0x8000) & 0xFFFFFFFF; rt = i >> 16 & 31
+            hi, lo = s.hilo(a); return ['lui $%d,0x%x' % (rt, hi), 'addiu $%d,$%d,%d' % (rt, rt, lo)]
+        e = s.rw(i)
+        if e is None: raise SystemExit('%s: instrucao sem traducao %08x em %08x' % (s.n, i, x))
+        if 28 in e[0]: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
+        if 28 in e[1]: return []                   # o $gp do jogo e constante
+        return ['.word 0x%08x' % s.fix(i)]
+    def plain(s, x, i, o):
+        o.extend(s.seq(x, i, s.live_after(x) if x not in s.isslot else s.ALLREGS))
+    def branch(s, x, i):
+        o = s.out; op, rs, rt, fn = i >> 26, i >> 21 & 31, i >> 16 & 31, i & 63
+        ds = s.w(x + 4) if x + 4 in s.code else 0
+        rd_, wr_ = s.rw(i)
+        call = op == 3 or (op == 0 and fn == 9) or (op == 1 and rt & 16)
+        t = None if op == 0 else s.target(x, i)
+        far = t is not None and t not in s.code
+        # registradores vivos depois do slot
+        sc = s.succ(x)
+        la = s.ALLREGS
+        if isinstance(sc, list):
+            la = 0
+            for q in sc: la |= s.live.get(q, 0xFFFFFFFF)
+        dseq = [] if ds == 0 else s.seq(x + 4, ds, la | sum(1 << r for r in rd_))
+        drd, dwr = s.rw(ds) if ds else ((), ())
+        slot = 'nop'
+        needat = far or (op == 0 and not (fn == 8 and rs == 31))
+        pre_ok = not (set(dwr) & set(rd_)) and not (call and (31 in drd or 31 in dwr))
+        latch = None
+        if dseq:
+            if len(dseq) == 1 and not (needat and (1 in drd or 1 in dwr or '$1,' in dseq[0] or '($1)' in dseq[0])): slot = dseq[0]
+            elif pre_ok: o.extend(dseq)
+            elif len(dseq) > 1 and not needat:
+                o.extend(dseq[:-1]) if not (set(dwr) & set(rd_)) else None
+                if set(dwr) & set(rd_):            # carga em registrador que o proprio salto testa
+                    r = s.memseq(x + 4, ds, None if 1 in rd_ else 1); tmp = 1
+                    if 1 in rd_ or la >> 1 & 1: raise SystemExit('%s: slot sem saida em %08x' % (s.n, x))
+                    fin = dseq; reg = dwr[0]
+                    fin = [re.sub(r'\$%d\b' % reg, '$1', q) for q in dseq[:-1]]
+                    # a base original pode ser o proprio registrador: so troca o destino/temporario
+                    fin = s.memseq_tmp(x + 4, ds, 1)
+                    o.extend(fin[0]); slot = fin[1]
+                else: slot = dseq[-1]
+            elif op == 0 and not call and set(dwr) & set(rd_):    # jr rX com slot que muda rX
+                o.append('move $1,$%d' % rs); o.append('lw $1,0($1)'); o.extend(dseq[:-1]); 
+                o.append('jr $1'); o.append(dseq[-1]); return
+            else: raise SystemExit('%s: slot complicado em %08x: %s' % (s.n, x, dseq))
+        s.stat['saltos'] += 1
+        if op == 0:
+            if fn == 8 and rs == 31: o += ['jr $31', slot]; return
+            o += ['lw $1,0($%d)' % rs, 'jalr $31,$1' if fn == 9 else 'jr $1', slot]
+            if fn == 9 and (i >> 11 & 31) != 31: raise SystemExit('jalr sem $ra em %08x' % x)
+            return
+        if op == 3 or op == 2:
+            if s.setsp is not None and t == s.setsp and op == 3: o += ['jal %s_setsp' % s.rt, slot]; return
+            if not far:
+                if op == 3: o += ['bal L_%08X' % t if abs(t - x) < 70000 else 'jal L_%08X' % t, slot]
+                else: o += ['b L_%08X' % t if abs(t - x) < 70000 else 'j L_%08X' % t, slot]
+                return
+            if s.b <= t < s.b + len(s.d):          # mesma imagem, funcao em C
+                s.need.add(t); o += ['%s T_%08X' % ('jal' if op == 3 else 'j', t), slot]; return
+            o += ['lui $1,0x%x' % s.hilo(t)[0], 'lw $1,%d($1)' % s.hilo(t)[1], 'jalr $31,$1' if op == 3 else 'jr $1', slot]
+            return
+        nm = {4: 'beq $%d,$%d' % (rs, rt), 5: 'bne $%d,$%d' % (rs, rt), 6: 'blez $%d' % rs, 7: 'bgtz $%d' % rs}.get(op)
+        if op == 1: nm = {0: 'bltz', 1: 'bgez', 16: 'bltzal', 17: 'bgezal'}[rt] + ' $%d' % rs
+        if far:
+            s.need.add(t); lab = 'X_%08X' % x
+            o += ['%s,%s' % (nm, lab), slot]
+            s.stubs += ['%s: lui $1,0x%x; lw $1,%d($1); jr $1; nop' % ((lab,) + s.hilo(t))]
+        else: o += ['%s,L_%08X' % (nm, t), slot]
+    def memseq_tmp(s, x, i, tmp):
+        op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
+        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = {'b': 3, 'h': 2, 'w': 0}[nm[1]]
+        if rs == 28:
+            hi, lo = s.hilo((s.gp + off & 0xFFFFFFFF) ^ flip); return ['lui $%d,0x%x' % (tmp, hi)], '%s $%d,%d($%d)' % (nm, rt, lo, tmp)
+        if off & 3 == 0: return ['xori $%d,$%d,%d' % (tmp, rs, flip)], '%s $%d,%d($%d)' % (nm, rt, off, tmp)
+        return ['addiu $%d,$%d,%d' % (tmp, rs, off), 'xori $%d,$%d,%d' % (tmp, tmp, flip)], '%s $%d,0($%d)' % (nm, rt, tmp)
+
+def sections(lines, stubs, prefix):
+    """Uma secao por funcao, para a ordem do codigo na ROM poder seguir o cache de instrucoes . Desvios
+    condicionais nao saem da secao: funcoes ligadas por eles ficam juntas. Entre secoes, b/bal viram j/jal."""
+    chunks = []; names = []
+    for l in lines:
+        if l.startswith('#F '): chunks.append([]); names.append(l[3:]); continue
+        chunks[-1].append(l)
+    owner = {}
+    LAB = re.compile(r'^([LTX]_[0-9A-F]+):'); REF = re.compile(r'^(b\w*)\b[^;]*?\b([LTX]_[0-9A-F]+)\b')
+    for k, c in enumerate(chunks):
+        for l in c:
+            m = LAB.match(l)
+            if m: owner[m.group(1)] = k
+    stub = {LAB.match(l).group(1): l for l in stubs}
+    up = list(range(len(chunks)))
+    def root(k):
+        while up[k] != k: up[k] = up[up[k]]; k = up[k]
+        return k
+    for k, c in enumerate(chunks):
+        add = []
+        for l in c:
+            m = REF.match(l)
+            if not m: continue
+            if m.group(2) in stub: add.append(stub[m.group(2)]); owner[m.group(2)] = k
+            elif m.group(1) not in ('b', 'bal') and owner[m.group(2)] != k:
+                a, b = sorted((root(k), root(owner[m.group(2)]))); up[b] = a
+        c += add
+    groups = collections.defaultdict(list)
+    for k in range(len(chunks)): groups[root(k)].append(k)
+    out = []
+    for r in sorted(groups):
+        out += ['.section .text.%s.f_%s,"ax",@progbits' % (prefix, names[r]), '.align 2']
+        for k in groups[r]:
+            for l in chunks[k]:
+                m = REF.match(l)
+                if m and m.group(1) in ('b', 'bal') and root(owner[m.group(2)]) != r:
+                    l = l.replace(m.group(1) + ' ', {'b': 'j ', 'bal': 'jal '}[m.group(1)], 1)
+                out.append(l)
+    return out
+
+def discover(a, funcs, cover, native, seeds):
+    """Acha funcoes a partir de enderecos conhecidos (entrada, chamadas de outras imagens) e dos jal e ponteiros lui+addiu do
+    codigo ja coberto. So aceita o que se le inteiro como codigo. Preenche funcs e cover; devolve as novas."""
+    seeds = set(seeds); found_all = []
+    for x in sorted(cover):                          # ponteiros montados com lui + addiu
+        i = a.w(x)
+        if i >> 26 == 3: seeds.add(0x80000000 | (i & 0x3FFFFFF) << 2)
+        if i >> 26 != 15: continue
+        for y in range(x + 4, x + 44, 4):
+            if y not in cover: break
+            j = a.w(y)
+            if j >> 26 == 9 and j >> 21 & 31 == i >> 16 & 31:
+                t = ((i & 0xFFFF) << 16) + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF
+                if a.inimg(t) and a.inimg(t - 8) and a.w(t - 8) == 0x03E00008: seeds.add(t)
+                break
+    seeds = {t for t in seeds if a.inimg(t) and t & 3 == 0}
+    while seeds:
+        t = seeds.pop()
+        if t in cover or t in native: continue
+        seen = set(); todo = [t]; good = True; found = set()
+        while todo and good:
+            x = todo.pop()
+            while x not in seen and x not in cover:
+                if not a.inimg(x) or (a.w(x) >> 26 >= 0x20 and a.w(x) >> 21 & 31 == 0) or a.rw(a.w(x)) is None or (a.w(x) >> 26 == 0 and a.w(x) & 63 in (1, 5, 10, 11, 14, 15) + tuple(range(20, 24)) + tuple(range(28, 32)) + tuple(range(44, 64))): good = False; break
+                seen.add(x); i = a.w(x)
+                if a.is_branch(i):
+                    seen.add(x + 4); op = i >> 26
+                    if op == 0 and i & 63 == 8:
+                        if i >> 21 & 31 != 31: todo += a.jump_table(x)
+                        break
+                    if op == 3: found.add(a.target(x, i))
+                    elif op != 0: todo.append(a.target(x, i))
+                    if op == 2 or (op == 4 and i >> 16 & 0x3FF == 0): break
+                    x += 4
+                x += 4
+        if not good or not seen or (len(seen) < 4 and max(seen) + 4 not in cover): continue
+        lo = min(seen); hi = lo
+        while hi in seen: hi += 4                    # daqui em diante pode ser codigo ja conhecido
+        if max(seen) >= hi and any(y not in cover for y in range(hi, max(seen))): hi = max(seen) + 4
+        if lo != t or len(seen) * 8 < (hi - lo): continue
+        funcs[t] = hi - t; found_all.append(t); cover.update(range(t, hi, 4)); seeds |= {f for f in found if a.inimg(f)}
+    return found_all
+
+def calls(data):
+    """alvos de jal numa imagem"""
+    return {0x80000000 | (i & 0x3FFFFFF) << 2 for i in struct.unpack('<%dI' % (len(data) // 4), data[:len(data) & ~3]) if i >> 26 == 3}
+
+def emit(a, prefix, export=(), header=''):
+    """texto do .S: uma secao por funcao e, no fim, a tabela (endereco original, codigo). export: enderecos com simbolo global."""
+    S = ['/* %s */' % (header or 'gerado por ps1aot; contem codigo do jogo: nao publicar'), '.set noreorder', '.set noat', '.set nomacro']
+    img = prefix[4:] if prefix.startswith('aot_') else prefix; al = set(export)
+    for l in sections(a.out, a.stubs, prefix):
+        if l.startswith('L_') and int(l[2:10], 16) in al: S.append('.globl A_%s_%s' % (img, l[2:10])); S.append('A_%s_%s:' % (img, l[2:10]))
+        S.append(l)
+    S += ['.section .rodata.%s,"a",@progbits' % prefix, '.align 2', '.globl %s_%s' % (a.table_prefix, img), '%s_%s:' % (a.table_prefix, img)]
+    S += ['.word 0x%08x,%s' % (x, l) for x, l in a.table] + ['.word 0,0', '']
+    return '\n'.join(S)

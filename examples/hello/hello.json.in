@@ -1,0 +1,5 @@
+{
+  "images": [ { "name": "hello", "file": "game.bin", "base": "0x80010000", "entry": ["@start@"], "functions": ["@square@"],
+                "resident": true } ],
+  "native": { "@print@": "game_print" }
+}
