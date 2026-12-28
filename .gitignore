@@ -13,3 +13,5 @@ examples/som/filesystem/
 *.VB
 *.VAB
 *.vab
+examples/sistema/filesystem/
+*.pak
