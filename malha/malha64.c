@@ -13,6 +13,7 @@ typedef struct { uint16_t nv, nt; T3DVertPacked *v; Tira *t; Carga *c; } Leva;  
 #define SEG_OSSOS 2
 typedef struct M64Grupo { int16_t tex; uint8_t modo, abr; uint16_t nl, r_; Leva *l; } M64Grupo;          /* modo: 1 luz, 2 dupla face, 4 semitransparente */
 typedef struct M64Tex { uint16_t w, h; uint8_t fmt, r_; uint16_t linha; void *d; uint16_t *pal; } M64Tex;
+#define HOT __attribute__((optimize("O3", "no-math-errno")))
 struct Malha64Info malha64_info;
 static T3DViewport s_vp; static T3DMat4FP *s_mat; static int s_nmat, s_pos, s_q; static uint32_t s_quadro = QUADROS; static float s_esc = 1, s_perto, s_longe, s_fx, s_fy, s_kx, s_ky, s_n[4], s_iey = 1; static M64Camera s_cam;
 typedef struct { struct { float d[3]; uint8_t c[4]; } l[3]; int n; uint8_t amb[3]; } Luzes; static Luzes s_l;
@@ -105,10 +106,12 @@ static int fora(const short r[3][3], const int32_t t[3], const int16_t e[3], flo
     return (z + raio < s_perto) | (z - raio > s_longe) << 1 | (x - z > raio * s_n[0]) << 2 | (-x - z > raio * s_n[1]) << 3 | (y - z > raio * s_n[2]) << 4 | (-y - z > raio * s_n[3]) << 5;
 }
 static T3DMat4FP *matrizes(int n) { assertf(s_pos + n <= s_nmat, "malha64: mais de %d matrizes num quadro", s_nmat); T3DMat4FP *f = &s_mat[s_q * s_nmat + s_pos]; s_pos += n; return f; }
-static void poe_matriz(T3DMat4FP *f, const short r[3][3], const int32_t t[3], int casas) {        /* r NULL: identidade */
-    static const float um[3][3] = { { 4096, 0, 0 }, { 0, 4096, 0 }, { 0, 0, 4096 } };
-    T3DMat4 a; float e = s_esc / 4096 / (1 << casas);
-    for (int j = 0; j < 3; j++) { for (int i = 0; i < 3; i++) a.m[j][i] = r ? r[i][j] * e * (i == 1 ? s_iey : 1) : um[i][j] * e; a.m[j][3] = 0; } for (int i = 0; i < 3; i++) a.m[3][i] = t[i] * s_esc; a.m[3][1] *= s_iey; a.m[3][3] = 1; t3d_mat4_to_fixed_3x4(f, &a);
+static HOT void poe_matriz(T3DMat4FP *f, const short r[3][3], const int32_t t[3], int casas) {        /* r NULL: identidade */
+    static const short um[3][3] = { { 4096, 0, 0 }, { 0, 4096, 0 }, { 0, 0, 4096 } }; const int k = s_esc * 16384, ky = r ? (int)(s_esc * s_iey * 16384) : k, c = 10 + casas; const bool um_ = s_esc == 1; if (!r) r = um;
+    typedef uint32_t __attribute__((may_alias)) U32; U32 *w = (U32 *)f;        /* 16.16: em cada linha, 4 inteiros e depois 4 fracoes */
+    #define META(l, x, y, z, h) do { int x_ = x, y_ = y, z_ = z; w[l * 4] = (x_ & 0xFFFF0000) | (uint32_t)y_ >> 16; w[l * 4 + 1] = (z_ & 0xFFFF0000) | h; w[l * 4 + 2] = (uint32_t)x_ << 16 | (y_ & 0xFFFF); w[l * 4 + 3] = (uint32_t)z_ << 16; } while (0)
+    for (int j = 0; j < 3; j++) META(j, r[0][j] * k >> c, r[1][j] * ky >> c, r[2][j] * k >> c, 0);
+    int y = t[1] * (s_esc * s_iey * 65536); if (um_) META(3, t[0] << 16, y, t[2] << 16, 1); else META(3, (int)(t[0] * (s_esc * 65536)), y, (int)(t[2] * (s_esc * 65536)), 1);
 }
 static void manda(const M64Obj *o) {
     if (s_neb) { t3d_fog_set_enabled(true); rdpq_mode_fog(RDPQ_FOG_STANDARD); }      /* a parte transparente do objeto anterior desligou */
@@ -128,24 +131,33 @@ static M64Copia *copia(M64Obj *o) {
     for (M64Copia *c = o->copias; c; c = c->prox) if (s_quadro - c->quadro >= QUADROS) { c->quadro = s_quadro; return c; }
     M64Copia *c = malloc(sizeof *c); c->v = memalign(16, o->nv * 16); memcpy(c->v, o->v, o->nv * 16); c->prox = o->copias; o->copias = c; c->quadro = s_quadro; return c;
 }
+typedef struct __attribute__((packed, aligned(4), may_alias)) { uint64_t q; } Oito;        /* SVECTOR so garante 4 bytes de alinhamento */
 /* pontos que misturam ossos: soma de peso * (osso x ponto), no espaco da camera e contada a partir de org. Devolve as casas de fracao usadas */
 static void escreve(const M64Obj *o, T3DVertPacked *v, const SVECTOR *p, const uint16_t *nm, int base);
-static int costura(const M64Obj *o, const MATRIX *a, T3DVertPacked *v, int32_t org[3]) {
-    int np = o->npontos, nn = o->nnormais, no = o->nossos; float f[np][3] __attribute__((uninitialized)), mt[no][12] __attribute__((uninitialized)); SVECTOR s[np] __attribute__((uninitialized)); uint16_t nm[nn + 1] __attribute__((uninitialized)); float mx = 1;
+static HOT int costura(const M64Obj *o, const MATRIX *a, T3DVertPacked *v, int32_t org[3]) {
+    int np = o->npontos, nn = o->nnormais, no = o->nossos; float mt[no][12] __attribute__((uninitialized)); SVECTOR s[np] __attribute__((uninitialized)); uint16_t nm[nn + 1] __attribute__((uninitialized));
     const Influencia *q = (const Influencia *)o->meios; const int32_t t0[3] = { a[q->osso].t[0], a[q->osso].t[1], a[q->osso].t[2] };      /* origem: um osso que com certeza existe */
-    for (int i = 0; i < 3; i++) org[i] = t0[i];
-    for (int i = 0; i < no; i++) for (int j = 0; j < 3; j++) { mt[i][j * 4] = a[i].m[j][0]; mt[i][j * 4 + 1] = a[i].m[j][1]; mt[i][j * 4 + 2] = a[i].m[j][2]; mt[i][j * 4 + 3] = a[i].t[j] - t0[j]; if (j == 1) for (int l = 4; l < 8; l++) mt[i][l] *= s_iey; }
-    #define GIRA(mais) do { const float *m = mt[q->osso], i = q->v[0], j = q->v[1], l = q->v[2], w = q->peso; (void)w; \
-            x += m[0] * i + m[1] * j + m[2] * l + mais(3); y += m[4] * i + m[5] * j + m[6] * l + mais(7); z += m[8] * i + m[9] * j + m[10] * l + mais(11); } while (!q++->fim)
-    #define ANDA(k) m[k] * w
-    #define NADA(k) 0
-    for (int k = 0; k < np; k++) {
-        float x = 0, y = 0, z = 0; GIRA(ANDA);
-        f[k][0] = x; f[k][1] = y; f[k][2] = z; x = fabsf(x); y = fabsf(y); z = fabsf(z); if (x > mx) mx = x; if (y > mx) mx = y; if (z > mx) mx = z;
+    float mx = 1; for (int i = 0; i < 3; i++) org[i] = t0[i];
+    for (int i = 0; i < no; i++) {
+        float *m = mt[i], c = 0; int l = 0; if ((uint16_t)o->esfera[i][3] == 0xFFFF) continue;
+        for (int j = 0; j < 3; j++, m += 4) { float y = j == 1 ? s_iey : 1; m[0] = a[i].m[j][0] * y; m[1] = a[i].m[j][1] * y; m[2] = a[i].m[j][2] * y; m[3] = (a[i].t[j] - t0[j]) * y; c += m[0] * m[0] + m[1] * m[1] + m[2] * m[2]; int d = a[i].t[j] - t0[j]; if (d < 0) d = -d; if (d > l) l = d; }
+        const int16_t *e = o->esfera[i]; float r = l + sqrtf(c) * (1 / 4096.f) * (abs(e[0]) + abs(e[1]) + abs(e[2]) + (uint16_t)e[3]); if (r > mx) mx = r;       /* nenhum ponto passa disto */
     }
-    int e = 0; while (e < 4 && mx * (2 << e) < 32767) e++; assertf(mx < 32767, "malha64: costura longe demais do corpo");
-    float k = 1 << e; for (int i = 0; i < np; i++) s[i].vx = (int)(f[i][0] * k), s[i].vy = (int)(f[i][1] * k), s[i].vz = (int)(f[i][2] * k);
-    for (int i = 0; i < nn; i++) { float x = 0, y = 0, z = 0; GIRA(NADA); float l = x * x + y * y + z * z; l = l > 0 ? 4096 / sqrtf(l) : 0; nm[i] = n565((int)(x * l), (int)(y * l), (int)(z * l)); }
+    int e = 0; while (e < 4 && mx * (2 << e) < 32767) e++; float k = 1 << e; if (mx > 32767) { static bool foi; if (!foi) debugf("malha64: costura longe demais do corpo\n"); foi = true; }
+    #define GIRA(mais) const float *m = mt[q->osso], i = q->v[0], j = q->v[1], l = q->v[2]; x += m[0] * i + m[1] * j + m[2] * l mais(3); y += m[4] * i + m[5] * j + m[6] * l mais(7); z += m[8] * i + m[9] * j + m[10] * l mais(11)
+    #define ANDA(k) + m[k] * w
+    #define NADA(k)
+    for (int n = 0; n < np; n++) {
+        float x = 0, y = 0, z = 0; do { float w = q->peso; GIRA(ANDA); } while (!q++->fim);
+        int a_ = x * k, b = y * k, c = z * k; ((Oito *)&s[n])->q = (uint64_t)(uint32_t)(a_ << 16 | (b & 0xFFFF)) << 32 | (uint32_t)c << 16;
+    }
+    /* normal de um osso so ja sai com tamanho 1; de matriz com escala ou de mistura, tem de acertar */
+    for (int i = 0; i < no; i++) { float *m = mt[i]; if ((uint16_t)o->esfera[i][3] == 0xFFFF) continue; float r = m[0] * m[0] + m[4] * m[4] + m[8] * m[8], f = r > 0 ? 4096 / sqrtf(r) : 0; if (f < 0.99f || f > 1.01f) for (int j = 0; j < 12; j++) m[j] *= f; }
+    for (int n = 0; n < nn; n++) {
+        float x = 0, y = 0, z = 0; bool so = q->fim; do { GIRA(NADA); } while (!q++->fim);
+        float f = 15.4f / 4096; if (!so) { float r = x * x + y * y + z * z; f = r > 0 ? 15.4f / sqrtf(r) : 0; }
+        int a_ = x * f, b = y * (f * 2), c = z * f; nm[n] = (a_ & 31) << 11 | (b & 63) << 5 | (c & 31);
+    }
     escreve(o, v, s, nn ? nm : NULL, 0); return e;
 }
 bool malha64_desenha_ossos(const Malha64 *m, int obj, const MATRIX *a, const MATRIX *camera) {
@@ -171,7 +183,6 @@ static const SVECTOR *meios(SVECTOR *t, const SVECTOR *p, int n, uint16_t (*q)[2
     if (t != p) memcpy(t, p, n * sizeof *t);
     for (int i = 0; i < nq; i++) { const SVECTOR *a = &t[q[i][0]], *b = &t[q[i][1]]; t[n + i] = (SVECTOR){ (a->vx + b->vx) >> 1, (a->vy + b->vy) >> 1, (a->vz + b->vz) >> 1 }; } return t;
 }
-typedef struct __attribute__((packed, aligned(4), may_alias)) { uint64_t q; } Oito;        /* SVECTOR so garante 4 bytes de alinhamento */
 /* dois pontos em 32 bytes: x y z normal | x y z normal | cores | posicoes na textura. As contas vao aos pares, com leitura e escrita de 64 bits.
  * nm: normais ja em 5.6.5; NULL = fica a que esta (base: volta a do arquivo) */
 static void escreve(const M64Obj *o, T3DVertPacked *v, const SVECTOR *p, const uint16_t *nm, int base) {

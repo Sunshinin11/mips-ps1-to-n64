@@ -76,7 +76,7 @@ Processador por quadro, sem a conta da animação, que é a mesma nos dois jeito
 |---|---:|---:|
 | pano de 96 quadrados, pontos e normais novos | 35,3 ms | **1,1 ms** |
 | cabeça de 192 quadrados, pontos novos | 11,2 ms | **1,4 ms** |
-| braço de 160 quadrados, 6 ossos, 50 pontos de costura | 10,4 ms | **1,5 ms** |
+| braço de 160 quadrados, 6 ossos, 50 pontos de costura | 10,4 ms | **1,3 ms** |
 
 O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa processador para cada ponto; ossos não, a não ser na costura. **Quando der para escolher, use ossos.**
 
@@ -102,7 +102,7 @@ O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa pro
 
 ## O que falta
 
-- A costura ainda é cara: dois lutadores do Tekken 3, com 281 pontos de costura no total, custam 4,3 ms de processador por quadro.
+- A costura ainda é cara: dois lutadores do Tekken 3, com 281 pontos de costura no total, custam 3,6 ms de processador por quadro.
 - TMD com degradê sobre textura sem luz e outros tipos raros foram escritos pela documentação e não testados todos.
 
 ---
@@ -184,7 +184,7 @@ CPU per frame, leaving out the animation math, which is the same both ways ([`ex
 |---|---:|---:|
 | cloth of 96 quads, new vertices and normals | 35.3 ms | **1.1 ms** |
 | head of 192 quads, new vertices | 11.2 ms | **1.4 ms** |
-| arm of 160 quads, 6 bones, 50 seam vertices | 10.4 ms | **1.5 ms** |
+| arm of 160 quads, 6 bones, 50 seam vertices | 10.4 ms | **1.3 ms** |
 
 The cloth uses a large texture, a bad case for the PS1 way. Changing vertices costs CPU time for each one; bones do not, except on seams. **When you can choose, use bones.**
 
@@ -210,5 +210,5 @@ The cloth uses a large texture, a bad case for the PS1 way. Changing vertices co
 
 ## Missing
 
-- Seams are still expensive: two Tekken 3 fighters, with 281 seam vertices in total, cost 4.3 ms of CPU time per frame.
+- Seams are still expensive: two Tekken 3 fighters, with 281 seam vertices in total, cost 3.6 ms of CPU time per frame.
 - TMD unlit gradients over textures and other rare kinds were written from the documentation and not all tested.
