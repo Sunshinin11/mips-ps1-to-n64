@@ -101,7 +101,7 @@ Para usar os nomes do PS1 (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), comp
 
 ## O que não faz (ainda)
 
-Ruído do chip e modulação entre vozes (nenhum dos quatro jogos medidos usa). Música e fala em XA ficam em [`dados/`](../dados). As amostras convertidas são do jogo: não publique.
+Modulação entre vozes (nenhum dos quatro jogos medidos usa). O **ruído do chip** existe (`som_toca_ruido`, `SpuSetNoiseVoice`), no ritmo certo, mas sai um pouco mais abafado que no PS1. Música e fala em XA ficam em [`dados/`](../dados). As amostras convertidas são do jogo: não publique.
 
 ---
 
@@ -170,4 +170,4 @@ To use the PS1 names (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), build `ps
 
 ## What it does not do (yet)
 
-Chip noise and voice modulation (none of the four games measured uses them). XA music and speech live in [`dados/`](../dados). Converted samples belong to the game: do not publish them.
+Voice modulation (none of the four games measured uses it). **Chip noise** is supported (`som_toca_ruido`, `SpuSetNoiseVoice`) at the right rate, but sounds slightly duller than on the PS1. XA music and speech live in [`dados/`](../dados). Converted samples belong to the game: do not publish them.

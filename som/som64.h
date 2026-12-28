@@ -42,6 +42,8 @@ void som_eco_vozes(uint32_t vozes, bool sim);   /* fixa quem leva eco; sem isto 
 void som_ram(uint32_t end, const void *adpcm, int bytes);       /* o jogo mandou amostras para este endereco do som. Guarda so quem esta onde; aceita em pedacos */
 int  som_amostra(uint32_t end);                                 /* numero da amostra que comeca ali; -1 se desconhecida */
 int  som_toca_direto(int voz, int amostra, int pitch, int esq, int dir, uint16_t adsr1, uint16_t adsr2);    /* pitch 0x1000 = 44100 Hz; volumes -0x3FFF a 0x3FFF */
+int  som_toca_ruido(int voz, int relogio, int esq, int dir, uint16_t adsr1, uint16_t adsr2);     /* o ruido do chip; relogio 0 (grave) a 63 (agudo) */
+void som_ruido_relogio(int relogio);                            /* um so para todas as vozes, como no PS1; vale tambem para as que ja soam */
 void som_tom(int voz, int pitch);                               /* muda o tom da nota que esta tocando */
 void som_volume_direto(int voz, int esq, int dir);
 void som_adsr(int voz, uint16_t adsr1, uint16_t adsr2);

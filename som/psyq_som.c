@@ -1,5 +1,5 @@
 /* psyq_som: os nomes de som que o jogo de PS1 chama (libsnd e libspu) por cima do som64. Compile so o que o jogo usa: -DSEM_SND ou -DSEM_SPU.
- * Sequencias (SsSeq*, SsSep*): -DCOM_SEQ e seq64.c no projeto. Ruido, modulacao entre vozes e a volta em endereco trocado (loop_addr) nao existem aqui. */
+ * Sequencias (SsSeq*, SsSep*): -DCOM_SEQ e seq64.c no projeto. Modulacao entre vozes e a volta em endereco trocado (loop_addr) nao existem aqui. */
 #include <libdragon.h>
 #include <string.h>
 #include "som64.h"
@@ -63,7 +63,7 @@ void SsSepSetDecrescendo(int s, int p, int v, int t) { seq_desliza(PARTE(s, p), 
 typedef struct { int16_t left, right; } SpuVolume;
 typedef struct { uint32_t voice, mask; SpuVolume volume, volmode, volumex; uint16_t pitch, note, sample_note; int16_t envx; uint32_t addr, loop_addr; int32_t a_mode, s_mode, r_mode; uint16_t ar, dr, sr, rr, sl, adsr1, adsr2; } SpuVoiceAttr;
 typedef struct { uint32_t mask; int32_t mode; SpuVolume depth; int32_t delay, feedback; } SpuReverbAttr;
-static struct { uint32_t end; uint16_t pitch, a1, a2; int16_t l, r; } V[SOM_VOZES]; static uint32_t s_env, s_ecov;
+static struct { uint32_t end; uint16_t pitch, a1, a2; int16_t l, r; } V[SOM_VOZES]; static uint32_t s_env, s_ecov, s_ruiv; static int s_rrel;
 void SpuInit(void) {}
 uint32_t SpuSetTransferStartAddr(uint32_t e) { return s_env = e; }
 int  SpuSetTransferMode(int m) { return m; }
@@ -93,7 +93,10 @@ void SpuSetVoiceAttr(const SpuVoiceAttr *a) {
         V[v].a1 = x; V[v].a2 = y; if (m & 0x7FF00) som_adsr(v, x, y);
     }
 }
-void SpuSetKey(int on, uint32_t m) { if (!on) { som_solta(m); return; } for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1) som_toca_direto(v, som_amostra(V[v].end), V[v].pitch, V[v].l, V[v].r, V[v].a1, V[v].a2); }
+void SpuSetKey(int on, uint32_t m) { if (!on) { som_solta(m); return; } for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1) { if (s_ruiv >> v & 1) som_toca_ruido(v, s_rrel, V[v].l, V[v].r, V[v].a1, V[v].a2); else som_toca_direto(v, som_amostra(V[v].end), V[v].pitch, V[v].l, V[v].r, V[v].a1, V[v].a2); } }
+int  SpuSetNoiseClock(int r) { r = r < 0 ? 0 : r > 63 ? 63 : r; s_rrel = r; som_ruido_relogio(r); return r; }
+uint32_t SpuSetNoiseVoice(int on, uint32_t m) { s_ruiv = on == 8 ? m & 0xFFFFFF : on ? s_ruiv | m : s_ruiv & ~m; return s_ruiv; }      /* vale a partir da proxima nota */
+void SpuSetCommonMasterVolume(int16_t l, int16_t r) { som_mestre((l > r ? l : r) / 16383.0f); }
 void SpuSetKeyOnWithAttr(const SpuVoiceAttr *a) { SpuSetVoiceAttr(a); SpuSetKey(1, a->voice); }
 int  SpuGetKeyStatus(uint32_t b) { return b ? som_estado(__builtin_ctz(b)) : -1; }
 void SpuGetAllKeysStatus(char *o) { for (int v = 0; v < SOM_VOZES; v++) o[v] = som_estado(v); }

@@ -186,7 +186,19 @@ int som_toca_direto(int v, int id, int pitch, int l, int r, uint16_t a1, uint16_
     int c = canal(v); Voz *p = &s_v[v]; p->id = id; p->niv = nv; p->eco = s_ecoq >> v & 1; eco64_canal(c, p->eco); p->l = l / 16383.0f; p->r = r / 16383.0f; p->a1 = a1; p->a2 = a2; p->env = p->ac = 0; p->fase = 1;
     envelope(p, 400); w->wave.frequency = hz; volume(v); wav64_play(w, c); mixer_ch_set_freq(c, hz); return v;
 }
-void som_tom(int v, int pitch) { if (v < 0 || v >= SOM_VOZES || !s_on || !toca(v)) return; float hz = (pitch > 0x3FFF ? 0x3FFF : pitch) * (44100.0f / 4096) / (1 << s_v[v].niv); mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
+/* ---- ruido: o mesmo sorteio do chip (registrador de 16 bits), no ritmo do relogio dele */
+static uint16_t s_sorte = 1; static int s_rel = -1;
+static void ruido_le(void *x, samplebuffer_t *b, int pos, int n, bool pula) { int16_t *p = samplebuffer_append(b, n); uint32_t s = s_sorte; while (n--) { s = (s << 1 | (((s >> 15 ^ s >> 12 ^ s >> 11 ^ s >> 10) & 1) ^ 1)) & 0xFFFF; *p++ = s; } s_sorte = s; }
+static waveform_t s_ruido = { .name = "ruido", .bits = 16, .channels = 1, .frequency = 44100, .len = WAVEFORM_UNKNOWN_LEN, .read = ruido_le };
+static float ruido_hz(int r) { float h = 44100.0f * (4 + (r & 3)) / (0x20000 >> (r >> 2 & 15)); return h > 44100 ? 44100 : h < 16 ? 16 : h; }
+void som_ruido_relogio(int r) { if (r == s_rel) return; s_rel = r; for (int v = 0; v < SOM_VOZES; v++) if (s_v[v].id == -2 && s_on && toca(v)) mixer_ch_set_freq(s_v[v].ch, ruido_hz(r)); }
+int som_toca_ruido(int v, int r, int l, int d, uint16_t a1, uint16_t a2) {
+    if (!s_on || v < 0 || v >= SOM_VOZES) return -1;
+    som_ruido_relogio(r); int c = canal(v); Voz *p = &s_v[v]; p->id = -2; p->niv = 0; p->eco = s_ecoq >> v & 1; eco64_canal(c, p->eco); p->hz = ruido_hz(r); p->l = l / 16383.0f; p->r = d / 16383.0f; p->a1 = a1; p->a2 = a2; p->env = p->ac = 0; p->fase = 1;
+    envelope(p, 400); volume(v); mixer_ch_play(c, &s_ruido); mixer_ch_set_freq(c, p->hz); return v;
+}
+void som_tom(int v, int pitch) { if (v < 0 || v >= SOM_VOZES || !s_on || !toca(v) || s_v[v].id == -2) return;        /* o tom nao mexe no ruido */
+    float hz = (pitch > 0x3FFF ? 0x3FFF : pitch) * (44100.0f / 4096) / (1 << s_v[v].niv); mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
 void som_volume_direto(int v, int l, int r) { if (v < 0 || v >= SOM_VOZES) return; s_v[v].l = l / 16383.0f; s_v[v].r = r / 16383.0f; if (s_on && toca(v)) volume(v); }
 void som_adsr(int v, uint16_t a1, uint16_t a2) { if (v >= 0 && v < SOM_VOZES) { s_v[v].a1 = a1; s_v[v].a2 = a2; } }
 int som_envelope(int v) { return v < 0 || v >= SOM_VOZES || !s_v[v].fase ? 0 : s_v[v].env; }
