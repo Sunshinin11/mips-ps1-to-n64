@@ -4,18 +4,25 @@
 #include <string.h>
 #include "malha64.h"
 typedef struct { uint16_t n, r_; int16_t *i; } Tira;
-typedef struct { uint16_t nv, nt; T3DVertPacked *v; Tira *t; } Leva;
+typedef struct { uint16_t osso, n; } Carga;
+typedef struct { uint16_t nv, nt; T3DVertPacked *v; Tira *t; Carga *c; } Leva;         /* v: endereco, ou distancia do comeco dos pontos quando o objeto muda de forma */
+#define SEG_PONTOS 1
+#define SEG_OSSOS 2
 typedef struct M64Grupo { int16_t tex; uint8_t modo, abr; uint16_t nl, r_; Leva *l; } M64Grupo;          /* modo: 1 luz, 2 dupla face, 4 semitransparente */
 typedef struct M64Tex { uint16_t w, h; uint8_t fmt, r_; uint16_t linha; void *d; uint16_t *pal; } M64Tex;
 struct Malha64Info malha64_info;
-static T3DViewport s_vp; static T3DMat4FP *s_mat; static int s_nmat, s_pos, s_q; static float s_esc = 1, s_perto, s_longe, s_fx, s_fy, s_kx, s_ky; static M64Camera s_cam; static uint8_t s_amb[3];
-static struct { float d[3]; uint8_t c[4]; } s_luz[3]; static int s_nluz;
+static T3DViewport s_vp; static T3DMat4FP *s_mat; static int s_nmat, s_pos, s_q; static float s_esc = 1, s_perto, s_longe, s_fx, s_fy, s_kx, s_ky, s_n[4]; static M64Camera s_cam;
+typedef struct { struct { float d[3]; uint8_t c[4]; } l[3]; int n; uint8_t amb[3]; } Luzes; static Luzes s_l;
+#define s_luz s_l.l
+#define s_nluz s_l.n
+#define s_amb s_l.amb
+
 #define QUADROS 3
 
 void malha64_init(int n) { t3d_init((T3DInitParams){}); s_nmat = n; s_mat = malloc_uncached(sizeof(T3DMat4FP) * n * QUADROS); s_vp = t3d_viewport_create_buffered(QUADROS); }
 
 /* ---------------------------------------------------------------- arquivo */
-static void grava_grupo(const Malha64 *m, const M64Grupo *g, int *ult, int *modo) {
+static void grava_grupo(const Malha64 *m, const M64Obj *o, const M64Grupo *g, int *ult, int *modo) {
     int md = g->modo | g->abr << 4 | (g->tex >= 0) << 8;
     if (md != *modo) {
         *modo = md; rdpq_sync_pipe(); rdpq_mode_begin();
@@ -33,15 +40,19 @@ static void grava_grupo(const Malha64 *m, const M64Grupo *g, int *ult, int *modo
         if (t->pal && (!a || a->pal != t->pal)) rdpq_tex_upload_tlut(t->pal, 0, t->fmt ? 256 : 16);
         rdpq_tex_upload(TILE0, &s, NULL);
     }
-    for (int i = 0; i < g->nl; i++) { const Leva *l = &g->l[i]; t3d_vert_load(l->v, 0, l->nv); for (int k = 0; k < l->nt; k++) t3d_tri_draw_strip(l->t[k].i, l->t[k].n); t3d_tri_sync(); }
+    for (int i = 0; i < g->nl; i++) { const Leva *l = &g->l[i];
+        if (o->tipo == 2) for (int k = 0, n = 0; n < l->nv; n += l->c[k++].n) { t3d_matrix_set(t3d_segment_address(SEG_OSSOS, (T3DMat4FP *)0 + l->c[k].osso), false); t3d_vert_load(l->v + n / 2, n, l->c[k].n); }
+        else t3d_vert_load(o->tipo ? t3d_segment_address(SEG_PONTOS, l->v) : l->v, 0, l->nv);
+        for (int k = 0; k < l->nt; k++) t3d_tri_draw_strip(l->t[k].i, l->t[k].n);
+        t3d_tri_sync(); }
 }
 Malha64 *malha64_abre(const char *nome) {
-    int tam; Malha64 *m = asset_load(nome, &tam); uint8_t *b = (uint8_t *)m; assertf(!memcmp(m->id, "M641", 4), "%s nao e um .m64", nome);
+    int tam; Malha64 *m = asset_load(nome, &tam); uint8_t *b = (uint8_t *)m; assertf(!memcmp(m->id, "M642", 4), "%s nao e um .m64", nome);
     #define PT(p) ((p) = (void *)(b + (uint32_t)(p)))
     PT(m->o); PT(m->t); for (int i = 0; i < m->ntex; i++) { PT(m->t[i].d); if (m->t[i].pal) PT(m->t[i].pal); }
-    for (int i = 0; i < m->nobj; i++) { PT(m->o[i].g); for (int j = 0; j < m->o[i].ngrupos; j++) { M64Grupo *g = &m->o[i].g[j]; PT(g->l); for (int k = 0; k < g->nl; k++) { Leva *l = &g->l[k]; PT(l->v); PT(l->t); for (int n = 0; n < l->nt; n++) { PT(l->t[n].i); t3d_indexbuffer_convert(l->t[n].i, l->t[n].n); } } } }
+    for (int i = 0; i < m->nobj; i++) { M64Obj *o = &m->o[i]; PT(o->g); if (o->tipo == 1) { PT(o->v); PT(o->mapa); PT(o->meios); } if (o->tipo == 2) PT(o->esfera); for (int j = 0; j < m->o[i].ngrupos; j++) { M64Grupo *g = &m->o[i].g[j]; PT(g->l); for (int k = 0; k < g->nl; k++) { Leva *l = &g->l[k]; if (o->tipo != 1) PT(l->v); if (o->tipo == 2) PT(l->c); PT(l->t); for (int n = 0; n < l->nt; n++) { PT(l->t[n].i); t3d_indexbuffer_convert(l->t[n].i, l->t[n].n); } } } }
     data_cache_hit_writeback(b, tam);
-    for (int i = 0; i < m->nobj; i++) { M64Obj *o = &m->o[i]; rspq_block_begin(); int ult = -1, modo = -1; for (int j = 0; j < o->ngrupos; j++) grava_grupo(m, &o->g[j], &ult, &modo); o->b = rspq_block_end(); }
+    for (int i = 0; i < m->nobj; i++) { M64Obj *o = &m->o[i]; rspq_block_begin(); int ult = -1, modo = -1; for (int j = 0; j < o->ngrupos; j++) grava_grupo(m, o, &o->g[j], &ult, &modo); o->b = rspq_block_end(); }
     return m;
 }
 void malha64_fecha(Malha64 *m) { for (int i = 0; i < m->nobj; i++) rspq_block_free(m->o[i].b); free(m); }
@@ -54,6 +65,7 @@ void malha64_comeca(const M64Camera *c) {
     s_vp.offset[0] = s_vp.offset[1] = 0; s_vp.size[0] = c->w; s_vp.size[1] = c->h; T3DMat4 p; memset(&p, 0, sizeof p);
     /* x na tela = ox + x * dist / z, como no GTE; o y do PS1 cresce para baixo */
     p.m[0][0] = s_fx = 2.0f * c->dist / c->w; p.m[1][1] = -(s_fy = 2.0f * c->dist / c->h); p.m[2][0] = s_kx = 2.0f * c->ox / c->w - 1; p.m[2][1] = -(s_ky = 2.0f * c->oy / c->h - 1); p.m[2][2] = (f + n) / (f - n); p.m[2][3] = 1; p.m[3][2] = -2 * f * n / (f - n);
+    for (int i = 0; i < 4; i++) { float a = i < 2 ? s_fx : s_fy, b = (i < 2 ? s_kx : s_ky) + (i & 1 ? 1 : -1); s_n[i] = sqrtf(a * a + b * b); }
     T3DMat4 id; t3d_mat4_identity(&id); t3d_viewport_set_w_normalize(&s_vp, n, f); s_vp.matCamera = id; t3d_viewport_set_projection_matrix(&s_vp, &p);
     rdpq_mode_begin(); rdpq_set_mode_standard(); rdpq_mode_antialias(AA_STANDARD); rdpq_mode_zbuf(true, true); rdpq_mode_persp(true); rdpq_mode_filter(c->suave ? FILTER_BILINEAR : FILTER_POINT); rdpq_mode_dithering(DITHER_SQUARE_INVSQUARE); rdpq_mode_end();
     t3d_viewport_attach(&s_vp); t3d_state_set_vertex_fx(T3D_VERTEX_FX_UV_OFFSET, c->suave ? -16 : 0, c->suave ? -16 : 0); malha64_neblina(0, 0, RGBA32(0, 0, 0, 0)); s_nluz = -1; t3d_matrix_push_pos(1);
@@ -82,20 +94,82 @@ static void poe_luz(const short g[3][3]) {
     }
     t3d_light_set_count(s_nluz);
 }
-static bool desenha(const Malha64 *m, int obj, const short r[3][3], const int32_t t[3]) {
-    const M64Obj *o = &m->o[obj]; malha64_info.objetos++; float k = s_esc / 4096, c[3], raio = 0;
-    for (int i = 0; i < 3; i++) c[i] = (r[i][0] * o->c[0] + r[i][1] * o->c[1] + r[i][2] * o->c[2]) * k + t[i] * s_esc;
-    for (int j = 0; j < 3; j++) { float q = 0; for (int i = 0; i < 3; i++) q += (float)r[i][j] * r[i][j]; if (q > raio) raio = q; } raio = sqrtf(raio) * k * o->raio;      /* a matriz pode ter escala */
-    /* esfera contra os seis lados do que a camera ve */
+/* os seis lados do que a camera ve contra uma esfera: um bit por lado em que ela esta toda fora */
+static int fora(const short r[3][3], const int32_t t[3], const int16_t e[3], float raio0) {
+    float k = s_esc / 4096, c[3], raio = 0;
+    for (int i = 0; i < 3; i++) c[i] = (r[i][0] * e[0] + r[i][1] * e[1] + r[i][2] * e[2]) * k + t[i] * s_esc;
+    for (int j = 0; j < 3; j++) { float q = 0; for (int i = 0; i < 3; i++) q += (float)r[i][j] * r[i][j]; if (q > raio) raio = q; } raio = sqrtf(raio) * k * raio0;      /* a matriz pode ter escala */
     float z = c[2], x = c[0] * s_fx + s_kx * z, y = c[1] * s_fy + s_ky * z;
-    if (z + raio < s_perto || z - raio > s_longe || x - z > raio * sqrtf(s_fx * s_fx + (s_kx - 1) * (s_kx - 1)) || -x - z > raio * sqrtf(s_fx * s_fx + (s_kx + 1) * (s_kx + 1)) || y - z > raio * sqrtf(s_fy * s_fy + (s_ky - 1) * (s_ky - 1)) || -y - z > raio * sqrtf(s_fy * s_fy + (s_ky + 1) * (s_ky + 1))) { malha64_info.fora++; return false; }
-    assertf(s_pos < s_nmat, "malha64: mais de %d objetos num quadro", s_nmat); T3DMat4FP *f = &s_mat[s_q * s_nmat + s_pos++]; T3DMat4 a; float e = k / (1 << o->casas);
-    for (int j = 0; j < 3; j++) { for (int i = 0; i < 3; i++) a.m[j][i] = r[i][j] * e; a.m[j][3] = 0; } for (int i = 0; i < 3; i++) a.m[3][i] = t[i] * s_esc; a.m[3][3] = 1;
-    t3d_mat4_to_fixed_3x4(f, &a); t3d_matrix_set(f, false); if (s_neb) { t3d_fog_set_enabled(true); rdpq_mode_fog(RDPQ_FOG_STANDARD); }     /* a parte transparente do objeto anterior desligou */
-    rspq_block_run(o->b); malha64_info.triangulos += o->ntri; return true;
+    return (z + raio < s_perto) | (z - raio > s_longe) << 1 | (x - z > raio * s_n[0]) << 2 | (-x - z > raio * s_n[1]) << 3 | (y - z > raio * s_n[2]) << 4 | (-y - z > raio * s_n[3]) << 5;
 }
-bool malha64_desenha(const Malha64 *m, int obj, const MATRIX *a, const MATRIX *camera) { int32_t t[3] = { a->t[0], a->t[1], a->t[2] }; if (s_nluz >= 0) poe_luz(camera ? camera->m : NULL); return desenha(m, obj, a->m, t); }
-bool malha64_desenha_gte(const Malha64 *m, int obj) {
+static T3DMat4FP *matrizes(int n) { assertf(s_pos + n <= s_nmat, "malha64: mais de %d matrizes num quadro", s_nmat); T3DMat4FP *f = &s_mat[s_q * s_nmat + s_pos]; s_pos += n; return f; }
+static void poe_matriz(T3DMat4FP *f, const short r[3][3], const int32_t t[3], int casas) {
+    T3DMat4 a; float e = s_esc / 4096 / (1 << casas);
+    for (int j = 0; j < 3; j++) { for (int i = 0; i < 3; i++) a.m[j][i] = r[i][j] * e; a.m[j][3] = 0; } for (int i = 0; i < 3; i++) a.m[3][i] = t[i] * s_esc; a.m[3][3] = 1; t3d_mat4_to_fixed_3x4(f, &a);
+}
+static void manda(const M64Obj *o) {
+    if (s_neb) { t3d_fog_set_enabled(true); rdpq_mode_fog(RDPQ_FOG_STANDARD); }      /* a parte transparente do objeto anterior desligou */
+    rspq_block_run(o->b); malha64_info.triangulos += o->ntri;
+}
+static bool desenha(const Malha64 *m, int obj, const M64Forma *fo, const short r[3][3], const int32_t t[3]) {
+    const M64Obj *o = &m->o[obj]; malha64_info.objetos++; assertf(o->tipo != 2, "malha64: objeto %d tem ossos, use malha64_desenha_ossos", obj);
+    if (fora(r, t, fo ? fo->c : o->c, fo ? fo->raio : o->raio)) { malha64_info.fora++; return false; }
+    T3DMat4FP *f = matrizes(1); poe_matriz(f, r, t, o->casas); t3d_matrix_set(f, false); if (o->tipo) t3d_segment_set(SEG_PONTOS, fo ? fo->v[fo->q] : o->v); manda(o); return true;
+}
+bool malha64_desenha_ossos(const Malha64 *m, int obj, const MATRIX *a, const MATRIX *camera) {
+    const M64Obj *o = &m->o[obj]; malha64_info.objetos++; assertf(o->tipo == 2, "malha64: objeto %d nao tem ossos", obj); int fo = 63; int32_t t[3];
+    #define T(i) (t[0] = a[i].t[0], t[1] = a[i].t[1], t[2] = a[i].t[2], t)
+    for (int i = 0; i < o->nossos && fo; i++) if ((uint16_t)o->esfera[i][3] != 0xFFFF) fo &= fora(a[i].m, T(i), o->esfera[i], (uint16_t)o->esfera[i][3]);
+    if (fo) { malha64_info.fora++; return false; }                                      /* todos os ossos do lado de fora do mesmo lado */
+    if (s_nluz >= 0) poe_luz(camera ? camera->m : NULL);
+    T3DMat4FP *f = matrizes(o->nossos); for (int i = 0; i < o->nossos; i++) poe_matriz(&f[i], a[i].m, T(i), o->casas);
+    t3d_segment_set(SEG_OSSOS, f); manda(o); return true;
+}
+/* ---------------------------------------------------------------- forma */
+M64Forma *malha64_forma(const Malha64 *m, int obj) {
+    const M64Obj *o = &m->o[obj]; assertf(o->tipo == 1, "malha64: objeto %d nao muda de forma (converta com --forma)", obj); M64Forma *f = calloc(1, sizeof *f); f->m = m; f->obj = obj; f->raio = o->raio; memcpy(f->c, o->c, sizeof f->c);
+    for (int i = 0; i < QUADROS; i++) { f->v[i] = memalign(16, o->nv * 16); memcpy(f->v[i], o->v, o->nv * 16); data_cache_hit_writeback(f->v[i], o->nv * 16); }
+    f->t = malloc(sizeof(SVECTOR) * (o->npontos + o->nmeios + o->nnormais + o->nmeiosn + 1)); return f;
+}
+void malha64_forma_fecha(M64Forma *f) { for (int i = 0; i < QUADROS; i++) free(f->v[i]); free(f->t); free(f); }
+/* os pontos que o conversor criou ao cortar faces: sempre o meio de dois que ja existem */
+static const SVECTOR *meios(SVECTOR *t, const SVECTOR *p, int n, uint16_t (*q)[2], int nq) {
+    if (!nq) return p;
+    if (t != p) memcpy(t, p, n * sizeof *t);
+    for (int i = 0; i < nq; i++) { const SVECTOR *a = &t[q[i][0]], *b = &t[q[i][1]]; t[n + i] = (SVECTOR){ (a->vx + b->vx) >> 1, (a->vy + b->vy) >> 1, (a->vz + b->vz) >> 1 }; } return t;
+}
+typedef struct __attribute__((packed, aligned(4), may_alias)) { uint64_t q; } Oito;        /* SVECTOR so garante 4 bytes de alinhamento */
+void malha64_poe(M64Forma *f, const SVECTOR *p, const SVECTOR *n) {
+    const M64Obj *o = &f->m->o[f->obj]; int mn[3] = { 32767, 32767, 32767 }, mx[3] = { -32768, -32768, -32768 }; f->q = (f->q + 1) % QUADROS;
+    #define LIM(i, c) do { int x = p[k].c; if (x < mn[i]) mn[i] = x; if (x > mx[i]) mx[i] = x; } while (0)
+    for (int k = 0; k < o->npontos; k++) { LIM(0, vx); LIM(1, vy); LIM(2, vz); }
+    float s = 0; for (int i = 0; i < 3; i++) { float d = (mx[i] - mn[i]) * 0.5f; f->c[i] = (mx[i] + mn[i]) >> 1; s += d * d; } f->raio = (uint32_t)sqrtf(s) + 2;
+    p = meios(f->t, p, o->npontos, o->meios, o->nmeios); uint16_t *nm = NULL; uint16_t nml[n ? o->nnormais + o->nmeiosn + 1 : 1] __attribute__((uninitialized));
+    if (n) {        /* 4096 = 1 -> 5.6.5 com sinal, uma vez por normal */
+        n = meios(f->t + o->npontos + o->nmeios, n, o->nnormais, o->meios + o->nmeios, o->nmeiosn); nm = nml;
+        #define C5(x) ({ int c_ = ((x) * 31 + 4096) >> 13; (c_ > 15 ? 15 : c_ < -16 ? -16 : c_) & 31; })
+        #define C6(x) ({ int c_ = ((x) * 63 + 4096) >> 13; (c_ > 31 ? 31 : c_ < -32 ? -32 : c_) & 63; })
+        for (int k = 0; k < o->nnormais + o->nmeiosn; k++) nm[k] = C5(n[k].vx) << 11 | C6(n[k].vy) << 5 | C5(n[k].vz);
+    }
+    /* dois pontos em 32 bytes: x y z normal | x y z normal | cores | posicoes na textura. As contas vao aos pares, com leitura e escrita de 64 bits */
+    typedef uint64_t __attribute__((may_alias)) U64; U64 *d = (U64 *)f->v[f->q]; const U64 *b = (const U64 *)o->v; const uint16_t (*w)[2] = (const uint16_t (*)[2])o->mapa; const Oito *P = (const Oito *)p;
+    const bool base = !nm && f->mexeu >> f->q & 1; f->mexeu = (f->mexeu & ~(1 << f->q)) | (nm != NULL) << f->q;      /* esta copia guarda normais que nao sao as do arquivo? */
+    #define PAR(normal) for (int k = 0; k < o->nv; k += 2, d += 4, b += 4, w += 2) for (int j = 0; j < 2; j++) d[j] = (P[w[j][0]].q & ~0xFFFFULL) | (normal)
+    if (nm) PAR(w[j][1] == 0xFFFF ? 0 : nm[w[j][1]]); else if (base) PAR(b[j] & 0xFFFF); else PAR(d[j] & 0xFFFF);
+    data_cache_hit_writeback(f->v[f->q], o->nv * 16);
+}
+void malha64_mistura(SVECTOR *s, const SVECTOR *a, const SVECTOR *b, int t, int n) { for (; n--; s++, a++, b++) { s->vx = a->vx + ((b->vx - a->vx) * t >> 12); s->vy = a->vy + ((b->vy - a->vy) * t >> 12); s->vz = a->vz + ((b->vz - a->vz) * t >> 12); } }
+void malha64_mime(SVECTOR *s, const SVECTOR *base, const SVECTOR *const *dif, const long *peso, int nd, int n) {
+    if (s != base) memcpy(s, base, n * sizeof *s);
+    for (int i = 0; i < nd; i++) { int w = peso[i]; const SVECTOR *d = dif[i]; if (w) for (int k = 0; k < n; k++) { s[k].vx += d[k].vx * w >> 12; s[k].vy += d[k].vy * w >> 12; s[k].vz += d[k].vz * w >> 12; } }
+}
+static bool direta(const Malha64 *m, int obj, const M64Forma *f, const MATRIX *a, const MATRIX *camera) { int32_t t[3] = { a->t[0], a->t[1], a->t[2] }; if (s_nluz >= 0) poe_luz(camera ? camera->m : NULL); return desenha(m, obj, f, a->m, t); }
+static bool do_gte(const Malha64 *m, int obj, const M64Forma *f) {
     MATRIX r, l, c; ReadRotMatrix(&r); ReadLightMatrix(&l); ReadColorMatrix(&c); int32_t t[3] = { r.t[0], r.t[1], r.t[2] };
-    luzes(l.m, c.m, (int32_t)l.t[0] >> 4, (int32_t)l.t[1] >> 4, (int32_t)l.t[2] >> 4); poe_luz(r.m); return desenha(m, obj, r.m, t);      /* no PS1 a direcao da luz vem no espaco do objeto */
+    Luzes antes = s_l;        /* a luz de malha64_luz continua valendo para quem vier depois */
+    luzes(l.m, c.m, (int32_t)l.t[0] >> 4, (int32_t)l.t[1] >> 4, (int32_t)l.t[2] >> 4); poe_luz(r.m); s_l = antes; return desenha(m, obj, f, r.m, t);      /* no PS1 a direcao da luz vem no espaco do objeto */
 }
+bool malha64_desenha(const Malha64 *m, int obj, const MATRIX *a, const MATRIX *camera) { return direta(m, obj, NULL, a, camera); }
+bool malha64_desenha_gte(const Malha64 *m, int obj) { return do_gte(m, obj, NULL); }
+bool malha64_desenha_forma(const M64Forma *f, const MATRIX *a, const MATRIX *camera) { return direta(f->m, f->obj, f, a, camera); }
+bool malha64_desenha_forma_gte(const M64Forma *f) { return do_gte(f->m, f->obj, f); }

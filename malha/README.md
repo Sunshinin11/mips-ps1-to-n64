@@ -51,11 +51,40 @@ malha64_termina();
 
 O conversor corta sozinho a face cuja textura não cabe na memória de textura do N64 (4 KB), junta as faces por material e monta as tiras.
 
+## Modelo que muda de forma
+
+| Caso no PS1 | Conversor | No jogo |
+|---|---|---|
+| rosto, pano, quadros de animação: os pontos mudam | `--forma` (TMD) ou `objeto(forma=True)` | `malha64_poe` com os pontos novos, depois `malha64_desenha_forma` |
+| personagem com faces que ligam dois ossos | `objeto(ossos=N)` | `malha64_desenha_ossos` com uma `MATRIX` por osso |
+| personagem de peças soltas | nada | `malha64_desenha`, uma chamada por peça |
+
+```c
+M64Forma *rosto = malha64_forma(m, 0);                 // uma por boneco na tela
+malha64_mime(pontos, base, difs, pesos, 2, n);         // mistura de expressões do PS1; ou malha64_mistura entre dois quadros
+malha64_poe(rosto, pontos, normais);                   // na ordem do modelo original; NULL = normais do arquivo
+malha64_desenha_forma(rosto, &m, &camera);
+malha64_desenha_ossos(m, 2, ossos, &camera);           // ossos[i] = osso i até a câmera, como o jogo já calcula
+```
+
+Se o conversor precisa cortar uma face, os pontos novos acompanham o movimento sozinhos.
+
+Processador por quadro, sem a conta da animação, que é a mesma nos dois jeitos ([`examples/forma`](../examples/forma)):
+
+| Modelo | Jeito do PS1 | Malha |
+|---|---:|---:|
+| pano de 96 quadrados, pontos e normais novos | 35,3 ms | **1,1 ms** |
+| cabeça de 192 quadrados, pontos novos | 11,2 ms | **1,4 ms** |
+| braço de 110 quadrados, 6 ossos | 6,9 ms | **0,6 ms** |
+
+O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa processador para cada ponto; ossos não. **Quando der para escolher, use ossos.**
+
 ## Conferido
 
 - Contra o jeito do PS1, na mesma pose: contorno igual, com diferença só na linha da borda (anel: 236 pontos em 12 mil). Luz das faces lisas igual ou a um degrau de cor (de 32).
 - Mundo 7 vezes maior: 5 pontos de diferença no contorno, em 48 mil.
 - Um modelo de disco de PS1, de 560 faces, convertido e desenhado inteiro.
+- Pano, cabeça e braço, em duas poses cada: contorno igual ao do jeito do PS1, com diferença só na linha da borda.
 
 ## O que sai diferente do PS1
 
@@ -69,7 +98,9 @@ O conversor corta sozinho a face cuja textura não cabe na memória de textura d
 
 ## O que falta
 
-- Modelo que muda de forma ponto a ponto (rosto, pano). Personagem feito de peças rígidas funciona: uma chamada por peça.
+- Ponto dividido entre dois ossos com pesos: cada ponto segue um osso só. Quem precisa calcula os pontos e usa `malha64_poe`.
+- Face que liga três ossos com textura maior que 4 KB: o conversor avisa e para.
+- Formas e ossos foram provados com modelos inventados, ainda não com um personagem de jogo.
 - TMD com degradê sobre textura sem luz e outros tipos raros foram escritos pela documentação e não testados todos.
 
 ---
@@ -126,11 +157,40 @@ malha64_termina();
 
 The converter splits faces whose texture does not fit in N64 texture memory (4 KB), groups faces by material and builds the strips.
 
+## Models that change shape
+
+| Case on the PS1 | Converter | In game |
+|---|---|---|
+| faces, cloth, animation frames: the vertices change | `--forma` (TMD) or `objeto(forma=True)` | `malha64_poe` with the new vertices, then `malha64_desenha_forma` |
+| character with faces joining two bones | `objeto(ossos=N)` | `malha64_desenha_ossos` with one `MATRIX` per bone |
+| character made of separate parts | nothing | `malha64_desenha`, one call per part |
+
+```c
+M64Forma *face = malha64_forma(m, 0);                  // one per character on screen
+malha64_mime(points, base, diffs, weights, 2, n);      // PS1 expression blending; or malha64_mistura between two frames
+malha64_poe(face, points, normals);                    // in the original model order; NULL = normals from the file
+malha64_desenha_forma(face, &m, &camera);
+malha64_desenha_ossos(m, 2, bones, &camera);           // bones[i] = bone i to camera, as the game already computes
+```
+
+When the converter has to split a face, the new vertices follow the movement by themselves.
+
+CPU per frame, leaving out the animation math, which is the same both ways ([`examples/forma`](../examples/forma)):
+
+| Model | The PS1 way | Mesh |
+|---|---:|---:|
+| cloth of 96 quads, new vertices and normals | 35.3 ms | **1.1 ms** |
+| head of 192 quads, new vertices | 11.2 ms | **1.4 ms** |
+| arm of 110 quads, 6 bones | 6.9 ms | **0.6 ms** |
+
+The cloth uses a large texture, a bad case for the PS1 way. Changing vertices costs CPU time for each one; bones do not. **When you can choose, use bones.**
+
 ## Checked
 
 - Against the PS1 way in the same pose: same outline, differing only along the edge line (ring: 236 pixels out of 12 thousand). Flat face lighting is equal or one color step (of 32) away.
 - World 7 times larger: 5 pixels of outline difference out of 48 thousand.
 - One model from a PS1 disc, 560 faces, converted and drawn whole.
+- Cloth, head and arm, two poses each: same outline as the PS1 way, differing only along the edge line.
 
 ## What looks different from the PS1
 
@@ -144,5 +204,7 @@ The converter splits faces whose texture does not fit in N64 texture memory (4 K
 
 ## Missing
 
-- Models that change shape vertex by vertex (faces, cloth). Characters made of rigid parts work: one call per part.
+- Vertices shared between two bones by weight: each vertex follows a single bone. If you need it, compute the vertices and use `malha64_poe`.
+- A face joining three bones with a texture larger than 4 KB: the converter stops and says so.
+- Shapes and bones were proven with made-up models, not yet with a character from a game.
 - TMD unlit gradients over textures and other rare kinds were written from the documentation and not all tested.

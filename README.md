@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.8.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.9.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -19,10 +19,10 @@ O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo p
 | [`dados/`](dados) | pronto (0.4.0) | conversores: textura, paleta, música, fala e vídeo |
 | [`gte/`](gte) | pronto (0.6.0) | a matemática 3D do PS1 com os mesmos números: funções da libgte e macros `gte_*` para projetos decompilados, e instruções do GTE no tradutor |
 | [`desenho/`](desenho) | pronto (0.7.0), **camada do PS1, opcional** | as primitivas do PS1 (OT, `POLY_*`, `LoadImage`) pintadas pelo RDP, para o jogo decompilado aparecer na tela cedo |
-| [`malha/`](malha) | pronto (0.8.0) | modelos 3D do PS1 convertidos no computador e desenhados pelo RSP com o Tiny3D, uma chamada por objeto. Nativo |
+| [`malha/`](malha) | pronto (0.9.0) | modelos 3D do PS1 convertidos no computador e desenhados pelo RSP com o Tiny3D, uma chamada por objeto. Inclui personagem com ossos e modelo que muda de forma. Nativo |
 | tradutor de MIPS (abaixo) | 0.2.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
 
-Próximo passo: modelos que mudam de forma ponto a ponto, e provar o conjunto em N64 real.
+Próximo passo: provar o conjunto em N64 real e num personagem de jogo.
 
 ## Por que funciona
 
@@ -136,10 +136,10 @@ The kit helps bring PS1 games to the N64. It grows one module at a time:
 | [`dados/`](dados) | done (0.4.0) | converters: textures, palettes, music, speech and video |
 | [`gte/`](gte) | done (0.6.0) | the PS1's 3D math with the same numbers: libgte functions and `gte_*` macros for decompiled projects, and GTE instructions in the translator |
 | [`desenho/`](desenho) | done (0.7.0), **PS1 layer, optional** | PS1 primitives (OT, `POLY_*`, `LoadImage`) painted by the RDP, to get a decompiled game on screen early |
-| [`malha/`](malha) | done (0.8.0) | PS1 3D models converted on your computer and drawn by the RSP through Tiny3D, one call per object. Native |
+| [`malha/`](malha) | done (0.9.0) | PS1 3D models converted on your computer and drawn by the RSP through Tiny3D, one call per object. Includes characters with bones and models that change shape. Native |
 | MIPS translator (below) | 0.2.0 | brings PS1 machine code to the N64 when there is no decompilation |
 
-Next step: models that change shape vertex by vertex, and proving the whole set on a real N64.
+Next step: proving the whole set on a real N64 and with a character from a game.
 
 ## Why it works
 

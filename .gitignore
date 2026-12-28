@@ -25,3 +25,4 @@ examples/malha/filesystem/
 *.m64
 *.tmd
 *.TMD
+examples/forma/filesystem/

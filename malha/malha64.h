@@ -7,7 +7,8 @@
 #ifndef PSYQ_GTE_H
 #include "psyq_gte.h"
 #endif
-typedef struct { int16_t c[3]; uint8_t casas, r_; uint32_t raio; uint16_t ngrupos, ntri; struct M64Grupo *g; rspq_block_t *b; } M64Obj;
+typedef struct { int16_t c[3]; uint8_t casas, tipo; uint32_t raio; uint16_t ngrupos, ntri; struct M64Grupo *g; rspq_block_t *b;       /* tipo: 0 rigido, 1 forma, 2 ossos */
+    uint16_t nv, npontos, nmeios, nnormais, nmeiosn, nossos; T3DVertPacked *v; uint16_t (*mapa)[2], (*meios)[2]; int16_t (*esfera)[4]; } M64Obj;
 typedef struct Malha64 { char id[4]; uint16_t nobj, ntex; M64Obj *o; struct M64Tex *t; } Malha64;
 /* uma vez, depois do rdpq_init e do display_init. matrizes: quantos objetos desenhados por quadro, no maximo */
 void malha64_init(int matrizes);
@@ -26,6 +27,21 @@ bool malha64_desenha(const Malha64 *m, int obj, const MATRIX *mat, const MATRIX 
 /* igual, com o que ja esta carregado por SetRotMatrix, SetTransMatrix, SetLightMatrix, SetColorMatrix e SetBackColor: troca um laco de RotAverageNclip3 +
  * NormalColorCol + addPrim por uma chamada */
 bool malha64_desenha_gte(const Malha64 *m, int obj);
+/* --- modelo que muda de forma (malha.py com forma=True ou --forma): rosto, pano, quadros de animacao. Uma M64Forma por boneco na tela */
+typedef struct { const Malha64 *m; int obj; T3DVertPacked *v[3]; int q, mexeu; SVECTOR *t; int16_t c[3]; uint32_t raio; } M64Forma;
+M64Forma *malha64_forma(const Malha64 *m, int obj);
+void malha64_forma_fecha(M64Forma *f);                      /* so depois de rspq_wait() */
+/* os pontos (e normais; NULL = as do arquivo) deste quadro, na ordem do modelo. No maximo uma vez por quadro; quadro sem mudanca nao precisa chamar */
+void malha64_poe(M64Forma *f, const SVECTOR *pontos, const SVECTOR *normais);
+bool malha64_desenha_forma(const M64Forma *f, const MATRIX *mat, const MATRIX *camera);
+bool malha64_desenha_forma_gte(const M64Forma *f);
+/* contas de animacao do PS1. s = a + (b - a) * t / 4096 */
+void malha64_mistura(SVECTOR *s, const SVECTOR *a, const SVECTOR *b, int t, int n);
+/* s = base + soma(dif[i] * peso[i]) / 4096: as expressoes de rosto (MIMe) */
+void malha64_mime(SVECTOR *s, const SVECTOR *base, const SVECTOR *const *dif, const long *peso, int ndif, int n);
+/* --- personagem com ossos (malha.py com ossos=N): uma matriz do osso para a camera por osso. Uma face pode ligar ossos diferentes. Usa a luz de malha64_luz.
+ * Gasta uma matriz de malha64_init por osso */
+bool malha64_desenha_ossos(const Malha64 *m, int obj, const MATRIX *ossos, const MATRIX *camera);
 void malha64_termina(void);                                 /* devolve o rdpq para o resto do desenho */
 extern struct Malha64Info { uint32_t objetos, fora, triangulos; } malha64_info;    /* do quadro atual: pedidos, descartados por estar fora da tela, triangulos mandados ao RSP */
 #endif
