@@ -10,7 +10,10 @@ O VR4300 executa as mesmas instrucoes do R3000A, com os mesmos registradores. A 
   - chamadas para outra imagem ou por ponteiro: a primeira palavra de cada funcao, na RAM do jogo, passa a guardar o
     endereco do codigo nativo (tabela no fim do .S, gravada quando a imagem e ativada).
 
-Nao traduz GTE (COP2), COP0, syscall nem lwl/lwr/swl/swr: funcoes que usam isso ficam em C e sao chamadas pela tabela.
+GTE (COP2), quando ligado (gte=True): mover valores vira load/store na area gte64 (gte/gte64.h) e cada operacao vira uma chamada
+a uma funcao com aquela conta ja resolvida. Nada e decodificado em execucao.
+
+Nao traduz COP0, syscall nem lwl/lwr/swl/swr: funcoes que usam isso ficam em C e sao chamadas pela tabela.
 """
 import re, struct, sys, collections
 
@@ -18,9 +21,11 @@ class Aot:
     """Uma imagem (executavel ou modulo) a traduzir.
     setsp: endereco do SetSp da PsyQ, se houver; resident: tudo abaixo dele pertence a imagem sempre presente (chamadas para la
     saem pela tabela, nunca sao erro); rt: prefixo das rotinas de apoio em assembly."""
-    def __init__(s, name, data, base, gp=None, setsp=None, resident=0, rt='ps1aot'):
+    def __init__(s, name, data, base, gp=None, setsp=None, resident=0, rt='ps1aot', gte=False, gte_flag=False):
         s.n, s.d, s.b, s.gp, s.setsp, s.resident, s.rt = name, data, base, gp, setsp, resident, rt
         s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
+        s.gte, s.gte_flag, s.gteops = gte, gte_flag, set()
+        if gte: s.rw = s.rw_gte
     table_prefix = 'ps1aot'
     light = staticmethod(lambda sym: True)       # True: a funcao C so precisa de a0-a3, pilha e v0/v1
     def w(s, a): return struct.unpack_from('<I', s.d, a - s.b)[0]
@@ -50,6 +55,90 @@ class Aot:
         if 0x20 <= op < 0x28: return (rs,), (rt,)
         if 0x28 <= op < 0x30: return (rs, rt), ()
         return None
+    # ---------------------------------------------- GTE
+    GTE_FN = {1, 6, 0xC, 0x10, 0x11, 0x12, 0x13, 0x14, 0x16, 0x1B, 0x1C, 0x1E, 0x20, 0x28, 0x29, 0x2A, 0x2D, 0x2E, 0x30, 0x3D, 0x3E, 0x3F}
+    @staticmethod
+    def rw_gte(i):
+        op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
+        if op == 0x12:
+            if rs & 16: return ((), ()) if i & 63 in Aot.GTE_FN else None
+            if i & 0x7FF: return None
+            return {0: ((), (rt,)), 2: ((), (rt,)), 4: ((rt,), ()), 6: ((rt,), ())}.get(rs)
+        if op in (0x32, 0x3A): return (rs,), ()
+        return Aot.rw(i)
+    @staticmethod
+    def gte_op(i):
+        """a instrucao sem os bits que nao mudam a conta"""
+        fn = i & 63
+        return i & (63 if fn in (6, 0x2D, 0x2E) else 0xFE43F if fn == 0x12 else 0x8043F) | (1 << 19 if fn in (6, 0x2D, 0x2E) else 0)
+    def ahead(s, x, hit, stop):
+        """seguindo o codigo a partir de x: acha uma instrucao em hit antes de uma em stop? None se a funcao acaba ou chama outra antes disso"""
+        seen = set(); todo = [x]; end = False
+        while todo:
+            x = todo.pop()
+            if x in seen: continue
+            seen.add(x)
+            if x not in s.code: end = True; continue
+            i = s.w(x)
+            if hit(i): return True
+            if stop(i): continue
+            if s.is_branch(i) and x not in s.isslot:
+                d = s.w(x + 4) if x + 4 in s.code else 0
+                if hit(d): return True
+                if stop(d): continue
+                sc = s.succ(x)
+                if isinstance(sc, list): todo += sc
+                else: end = True
+            else: todo.append(x + 4)
+        return None if end else False
+    @staticmethod
+    def f_(r, half=0): return '%%gp_rel(gte64+%d)($28)' % (r * 4 + half)
+    def gteseq(s, x, i, live):
+        op, rs, rt, rd = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31; f = s.f_
+        def call(name):
+            if live >> 1 & 1: raise SystemExit('%s: $at em uso no GTE em %08x' % (s.n, x))
+            return ['or $1,$31,$0', 'jal gte64_p_%s' % name, 'nop']
+        FIFO = ['lwc1 $f0,' + f(13), 'swc1 $f0,' + f(12), 'lwc1 $f0,' + f(14), 'swc1 $f0,' + f(13)]; SGN, UNS = (1, 3, 5, 8, 9, 10, 11), (7, 16, 17, 18, 19)
+        if op == 0x12 and rs & 16:
+            o = s.gte_op(i); y = x + 4
+            if x in s.isslot and x - 4 in s.code:                                 # no espaco de um salto: o que vale e o destino dele
+                sc = s.succ(x - 4); y = sc if isinstance(sc, list) else None
+            def look(hit, stop):
+                r = [s.ahead(q, hit, stop) for q in (y if isinstance(y, list) else [y])] if y is not None else [None]
+                return True if True in r else None if None in r else False
+            fl = look(lambda k: k >> 21 == 0x242 and k >> 11 & 31 == 31, lambda k: k >> 25 == 0x25)
+            fl = s.gte_flag or fl is True or (fl is None and s.flagout); s.gteops.add((o, fl)); s.stat['gte'] += 1; s.stat['gte com aviso'] += fl
+            c = call('%05x%s' % (o, 'f' if fl else ''))
+            if look(lambda k: k >> 26 == 0 and k & 63 in (16, 18), lambda k: k >> 26 == 0 and 24 <= k & 63 < 28):
+                h = '%%gp_rel(gte64_salva+%d)($28)'
+                c = ['mflo $1', 'sw $1,' + h % 16, 'mfhi $1', 'sw $1,' + h % 20] + c + ['lw $1,' + h % 16, 'mtlo $1', 'lw $1,' + h % 20, 'mthi $1']
+            return c
+        if op == 0x12:
+            c = rs in (2, 6)
+            if rs == 4 or rs == 6:
+                if c: return ['sw $%d,%s' % (rt, f(rd + 32))] + (call('ctc31') if rd == 31 else [])
+                if rd in (29, 31): return []
+                if rd in UNS: return ['sh $%d,%s' % (rt, f(rd, 2))]
+                if rd == 15: return FIFO + ['sw $%d,%s' % (rt, f(14))]
+                return ['sw $%d,%s' % (rt, f(rd))] + (call('mtc%d' % rd) if rd in (28, 30) else [])
+            if rt == 0: return []
+            if c: return ['lh $%d,%s' % (rt, f(rd + 32, 2)) if rd in (4, 12, 20, 26, 27, 29, 30) else 'lw $%d,%s' % (rt, f(rd + 32))]
+            if rd in (28, 29): return call('mfc28') + ['lw $%d,%s' % (rt, f(28))]
+            return ['lh $%d,%s' % (rt, f(rd, 2)) if rd in SGN else 'lw $%d,%s' % (rt, f(14 if rd == 15 else rd))]
+        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; pre = []; adr = '%d($%d)' % (off, rs)
+        if rs == 28:
+            if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
+            hi, lo = s.hilo(s.gp + off & 0xFFFFFFFF); pre = ['lui $1,0x%x' % hi]; adr = '%d($1)' % lo
+        if op == 0x32:
+            if rt in (29, 31): return []
+            r = FIFO if rt == 15 else []
+            r = r + pre + ['lwc1 $f0,' + adr, 'swc1 $f0,' + f(14 if rt == 15 else rt)]
+            return r + (['sh $0,' + f(rt)] if rt in UNS else call('mtc%d' % rt) if rt in (28, 30) else [])
+        r = call('mfc28') if rt in (28, 29) else []
+        if rt in SGN: r += ['lh $1,' + f(rt, 2), 'mtc1 $1,$f0']
+        else: r += ['lwc1 $f0,' + f({15: 14, 29: 28}.get(rt, rt))]
+        return r + pre + ['swc1 $f0,' + adr]
+
     @staticmethod
     def is_branch(i):
         op = i >> 26
@@ -109,8 +198,10 @@ class Aot:
                 else:
                     t = s.target(x, i)
                     if t in code: labels.add(t)
-        labels |= s.jt; s.labels = labels
+        labels |= s.jt; labels |= {x + 4 for x in slots & labels if x - 4 in code and x + 4 in code}; s.labels = labels
         s.liveness(L); s.align(L)
+        # alguma funcao le o aviso do GTE que outra deixou?
+        s.flagout = s.gte and any(s.ahead(a, lambda k: k >> 21 == 0x242 and k >> 11 & 31 == 31, lambda k: k >> 25 == 0x25) for a in funcs if a in code)
         # emissao
         slot_label = []; prev = None; o = s.out; hz = -9
         for n, x in enumerate(L):
@@ -217,7 +308,7 @@ class Aot:
         def step(i, st):
             op, rs, rt, rd, fn = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31, i & 63
             st = dict(st)
-            if op in (0x23, 0x2B): st[rs] = -se(i) & 3
+            if op in (0x23, 0x2B, 0x32, 0x3A): st[rs] = -se(i) & 3
             e = s.rw(i)
             if e is None: return {29: 0, 0: 0}
             v = None; d = e[1][0] if e[1] else None
@@ -269,7 +360,7 @@ class Aot:
             if e is None: return {}
             for r in e[1]: a.pop(r, None)
             op, rs = i >> 26, i >> 21 & 31
-            if op in (0x23, 0x2B): a[rs] = -se(i) & 3
+            if op in (0x23, 0x2B, 0x32, 0x3A): a[rs] = -se(i) & 3
             return a
         s.bstep = bstep
         nodes = [x for x in L if x not in s.isslot]; work = nodes[:]; inq = set(work)
@@ -346,6 +437,7 @@ class Aot:
             r = s.memseq(x, i, s.dead(live, rt))
             if r is False: raise SystemExit('%s: sem registrador livre em %08x' % (s.n, x))
             return r[0] + [r[1]]
+        if s.gte and op in (0x12, 0x32, 0x3A): return s.gteseq(x, i, live)
         rs = i >> 21 & 31
         if rs == 28 and op in (8, 9):              # endereco relativo ao $gp
             if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
@@ -466,9 +558,10 @@ def sections(lines, stubs, prefix):
                 out.append(l)
     return out
 
-def discover(a, funcs, cover, native, seeds):
+def discover(a, funcs, cover, native, seeds, sure=()):
     """Acha funcoes a partir de enderecos conhecidos (entrada, chamadas de outras imagens) e dos jal e ponteiros lui+addiu do
-    codigo ja coberto. So aceita o que se le inteiro como codigo. Preenche funcs e cover; devolve as novas."""
+    codigo ja coberto. So aceita o que se le inteiro como codigo; sure: enderecos que com certeza sao funcoes,
+    aceitos mesmo pequenos ou espalhados. Preenche funcs e cover; devolve as novas."""
     seeds = set(seeds); found_all = []
     for x in sorted(cover):                          # ponteiros montados com lui + addiu
         i = a.w(x)
@@ -501,17 +594,25 @@ def discover(a, funcs, cover, native, seeds):
                     if op == 2 or (op == 4 and i >> 16 & 0x3FF == 0): break
                     x += 4
                 x += 4
-        if not good or not seen or (len(seen) < 4 and max(seen) + 4 not in cover): continue
+        if not good or not seen or (t not in sure and len(seen) < 4 and max(seen) + 4 not in cover): continue
         lo = min(seen); hi = lo
         while hi in seen: hi += 4                    # daqui em diante pode ser codigo ja conhecido
         if max(seen) >= hi and any(y not in cover for y in range(hi, max(seen))): hi = max(seen) + 4
-        if lo != t or len(seen) * 8 < (hi - lo): continue
+        if lo != t or (t not in sure and len(seen) * 8 < (hi - lo)): continue
         funcs[t] = hi - t; found_all.append(t); cover.update(range(t, hi, 4)); seeds |= {f for f in found if a.inimg(f)}
     return found_all
 
 def calls(data):
     """alvos de jal numa imagem"""
     return {0x80000000 | (i & 0x3FFFFFF) << 2 for i in struct.unpack('<%dI' % (len(data) // 4), data[:len(data) & ~3]) if i >> 26 == 3}
+
+def gte_files(ops):
+    """textos de gte_ops.c e gte_ops.S: as contas usadas, uma funcao cada, e a entrada em assembly de cada uma. O codigo do jogo conta que uma operacao do
+    GTE nao mexe em registrador nenhum: gte_ops.c e compilado com todos eles preservados (GTE_CFLAGS no README)."""
+    C = ['/* gerado por ps1aot */', '#include "gte64_aot.h"']; S = ['/* gerado por ps1aot */', '#include "gte64_aot.inc"']
+    for o, fl in sorted(ops):
+        n = '%05x%s' % (o, 'f' if fl else ''); C.append('GTE64_FUNCAO(gte64_f_%s, 0x%05X, %d)' % (n, o, fl)); S.append('PONTE %s' % n)
+    return '\n'.join(C) + '\n', '\n'.join(S) + '\n'
 
 def emit(a, prefix, export=(), header=''):
     """texto do .S: uma secao por funcao e, no fim, a tabela (endereco original, codigo). export: enderecos com simbolo global."""

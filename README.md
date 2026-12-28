@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.5.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.6.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -17,9 +17,10 @@ O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo p
 | [`som/`](som) | pronto (0.5.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64, com o eco original, e mede o resultado contra o original |
 | [`sistema/`](sistema) | pronto (0.3.0) | disco dentro da ROM, controle e save no memory card, também para projetos já decompilados |
 | [`dados/`](dados) | pronto (0.4.0) | conversores: textura, paleta, música, fala e vídeo |
-| tradutor de MIPS (abaixo) | 0.1.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
+| [`gte/`](gte) | pronto (0.6.0) | a matemática 3D do PS1 com os mesmos números: funções da libgte e macros `gte_*` para projetos decompilados, e instruções do GTE no tradutor |
+| tradutor de MIPS (abaixo) | 0.2.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
 
-Próximos módulos: GTE; biblioteca de desenho.
+Próximo módulo: biblioteca de desenho.
 
 ## Por que funciona
 
@@ -43,7 +44,7 @@ São números de emulador. O Hercules 64 ainda não está finalizado, e o resto 
 ## O que não faz
 
 - **Gráficos, som, disco e controle.** Isso é hardware do PS1; precisa ser escrito para o N64.
-- **GTE** (a conta 3D do PS1). Funções que usam o GTE ficam de fora, e a ferramenta avisa quais são.
+- **GTE** (a conta 3D do PS1) só entra com `"gte": true` no JSON; veja [`gte/`](gte). Sem isso, as funções que o usam ficam de fora, e a ferramenta avisa quais são.
 - `lwl`, `lwr`, `swl`, `swr`, `syscall` e COP0: as funções que usam isso também ficam de fora.
 - **Código que se modifica** enquanto roda.
 - **Ponteiros de função guardados em dados.** A ferramenta acha funções por `jal` e por endereços montados no código. As que só aparecem em tabelas de dados precisam ser listadas em `functions`.
@@ -81,6 +82,7 @@ python3 translate.py jogo.json build/
 | `native` | Funções do jogo trocadas por C: `void f(Ps1Cpu *cpu)`, com argumentos em `gpr[4]` a `gpr[7]` e retorno em `gpr[2]` |
 | `full_state` | Funções de `native` que precisam de todos os registradores |
 | `setsp` | Endereço do `SetSp` da biblioteca do PS1, se houver |
+| `gte` | `true` traduz também as instruções do GTE; [o que compilar junto](gte) |
 
 Sai um `.S` por imagem, com uma seção por função e a tabela `ps1aot_NOME`. Na ROM:
 
@@ -93,7 +95,7 @@ ps1aot_call(0x80010000, 0x801FFF00, 0, 0, 0, 0);
 
 ## Exemplo
 
-`examples/hello` é um "jogo" de PS1 minúsculo, em assembly: ordena bytes, soma meias-palavras, usa recursão, ponteiro de função, tabela de saltos, scratchpad e uma função em C. A ROM confere o resultado e mostra `OK`.
+`examples/hello` é um "jogo" de PS1 minúsculo, em assembly: ordena bytes, soma meias-palavras, usa recursão, ponteiro de função, tabela de saltos, scratchpad, GTE e uma função em C. A ROM confere o resultado e mostra `OK`.
 
 ```bash
 cd examples/hello
@@ -109,7 +111,7 @@ make N64_INST=/opt/libdragon
 | `runtime/` | Passagem entre o código do jogo e o C, memória e carga |
 | `examples/hello` | Exemplo completo |
 
-O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 imagens dele saem idênticas antes e depois da separação da ferramenta. A linha de comando com JSON é nova: roda o exemplo inteiro e traduziu 101 funções do executável do Hercules, que montaram sem erro, mas ainda não moveu um jogo completo sozinha.
+O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 imagens dele saem idênticas antes e depois da separação da ferramenta. A linha de comando com JSON é nova: roda o exemplo inteiro e traduziu 101 funções do executável do Hercules, que montaram sem erro. No executável do Tekken 3 foram 1.033, 36 delas graças ao GTE, também montadas sem erro. Ela ainda não moveu um jogo completo sozinha.
 
 ---
 
@@ -130,9 +132,10 @@ The kit helps bring PS1 games to the N64. It grows one module at a time:
 | [`som/`](som) | done (0.5.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays them on the N64 with the original reverb, and measures the result against the original |
 | [`sistema/`](sistema) | done (0.3.0) | disc inside the ROM, controller and memory card saves, also for already decompiled projects |
 | [`dados/`](dados) | done (0.4.0) | converters: textures, palettes, music, speech and video |
-| MIPS translator (below) | 0.1.0 | brings PS1 machine code to the N64 when there is no decompilation |
+| [`gte/`](gte) | done (0.6.0) | the PS1's 3D math with the same numbers: libgte functions and `gte_*` macros for decompiled projects, and GTE instructions in the translator |
+| MIPS translator (below) | 0.2.0 | brings PS1 machine code to the N64 when there is no decompilation |
 
-Next modules: GTE; drawing library.
+Next module: drawing library.
 
 ## Why it works
 
@@ -156,7 +159,7 @@ These are emulator figures. Hercules 64 is not finished, and the rest of its spe
 ## What it does not do
 
 - **Graphics, sound, disc and controller.** That is PS1 hardware and has to be written for the N64.
-- **GTE** (the PS1 3D math unit). Functions that use it are left out, and the tool lists them.
+- **GTE** (the PS1 3D math unit) is only translated with `"gte": true` in the JSON; see [`gte/`](gte). Otherwise functions that use it are left out, and the tool lists them.
 - `lwl`, `lwr`, `swl`, `swr`, `syscall` and COP0: functions using these are left out too.
 - **Self-modifying code.**
 - **Function pointers stored in data.** The tool finds functions through `jal` and through addresses built in code. Those that only appear in data tables must be listed in `functions`.
@@ -194,6 +197,7 @@ python3 translate.py game.json build/
 | `native` | Game functions replaced by C: `void f(Ps1Cpu *cpu)`, arguments in `gpr[4]` to `gpr[7]`, result in `gpr[2]` |
 | `full_state` | `native` functions that need every register |
 | `setsp` | Address of the PS1 library's `SetSp`, if present |
+| `gte` | `true` also translates GTE instructions; [what to compile with it](gte) |
 
 You get one `.S` per image, with one section per function and the `ps1aot_NAME` table. In the ROM:
 
@@ -206,7 +210,7 @@ ps1aot_call(0x80010000, 0x801FFF00, 0, 0, 0, 0);
 
 ## Example
 
-`examples/hello` is a tiny PS1 "game" in assembly: it sorts bytes, sums halfwords, and uses recursion, a function pointer, a jump table, the scratchpad and one C function. The ROM checks the result and shows `OK`.
+`examples/hello` is a tiny PS1 "game" in assembly: it sorts bytes, sums halfwords, and uses recursion, a function pointer, a jump table, the scratchpad, the GTE and one C function. The ROM checks the result and shows `OK`.
 
 ```bash
 cd examples/hello
@@ -222,4 +226,4 @@ make N64_INST=/opt/libdragon
 | `runtime/` | Switching between game code and C, memory and loading |
 | `examples/hello` | Complete example |
 
-Hercules 64 uses the same `ps1aot.py` with its own adapter. Its 15 images come out identical before and after the tool was split out. The JSON command line is new: it runs the full example and translated 101 functions from the Hercules executable, which assembled without errors, but it has not driven a complete game on its own yet.
+Hercules 64 uses the same `ps1aot.py` with its own adapter. Its 15 images come out identical before and after the tool was split out. The JSON command line is new: it runs the full example and translated 101 functions from the Hercules executable, which assembled without errors. On the Tekken 3 executable it was 1,033, 36 of them thanks to the GTE, also assembled without errors. It has not driven a complete game on its own yet.

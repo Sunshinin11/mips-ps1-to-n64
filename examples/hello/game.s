@@ -119,6 +119,68 @@ c2:	jr $ra
 print:	jr $ra				# trocada pela versao em C (hello.json)
 	nop
 
+# int teste_gte(void): gira e projeta tres pontos, com luz e area, e junta tudo num numero. As operacoes do GTE vao em .word, como o compilador do PS1 as grava.
+	.globl teste_gte
+teste_gte: lui $t0,%hi(cena)
+	addiu $t0,$t0,%lo(cena)
+	addiu $t1,$zero,8		# matriz e posicao: cop2 controle 0-7
+	lw $t2,0($t0)
+	lw $t3,4($t0)
+	ctc2 $t2,$0
+	ctc2 $t3,$1
+	lw $t2,8($t0)
+	lw $t3,12($t0)
+	ctc2 $t2,$2
+	ctc2 $t3,$3
+	lw $t2,16($t0)
+	addiu $t3,$zero,320
+	ctc2 $t2,$4
+	ctc2 $t3,$26			# distancia da tela
+	ctc2 $zero,$5
+	ctc2 $zero,$6
+	addiu $t2,$zero,900
+	ctc2 $t2,$7
+	lui $t2,160
+	ctc2 $t2,$24
+	lui $t2,120
+	ctc2 $t2,$25
+	lwc2 $0,20($t0)
+	lwc2 $1,24($t0)
+	lwc2 $2,28($t0)
+	lwc2 $3,32($t0)
+	lwc2 $4,36($t0)
+	lwc2 $5,40($t0)
+	mult $t1,$t1			# HI/LO atravessam a operacao
+	.word 0x4A280030		# RTPT
+	cfc2 $v0,$31			# aviso de estouro
+	mflo $t2
+	addu $v0,$v0,$t2
+	mfc2 $t2,$12
+	mfc2 $t3,$13
+	xor $v0,$v0,$t2
+	sll $t3,$t3,1
+	xor $v0,$v0,$t3
+	swc2 $14,44($t0)
+	swc2 $11,48($t0)
+	.word 0x4B400006		# NCLIP
+	bltz $v0,1f
+	mfc2 $t2,$24
+	addiu $v0,$v0,1
+1:	addu $v0,$v0,$t2
+	lw $t2,44($t0)
+	lw $t3,48($t0)
+	xor $v0,$v0,$t2
+	addu $v0,$v0,$t3
+	mtc2 $v0,$30			# zeros a esquerda
+	nop
+	nop
+	mfc2 $t2,$31
+	mfc2 $t3,$29			# cor de 15 bits
+	sll $t2,$t2,20
+	addu $v0,$v0,$t2
+	jr $ra
+	xor $v0,$v0,$t3
+
 	.data
 	.align 2
 pfn:	.word square
@@ -130,3 +192,7 @@ bytes:	.asciiz "TRADUZIDO-PS1"
 	.align 2
 text:	.asciiz "resultado"
 	.align 2
+	.align 2
+cena:	.half 3547,0,-2048, 0,4096,0, 2048,0,3547, 0		# 30 graus em torno de Y
+	.half 100,50,-30,0, -80,60,10,0, 20,-90,40,0
+	.space 8
