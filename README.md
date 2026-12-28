@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.3.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.4.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -16,9 +16,10 @@ O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo p
 |---|---|---|
 | [`som/`](som) | pronto (0.2.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64 e mede o resultado contra o original |
 | [`sistema/`](sistema) | pronto (0.3.0) | disco dentro da ROM, controle e save no memory card, também para projetos já decompilados |
+| [`dados/`](dados) | pronto (0.4.0) | conversores: textura, paleta, música, fala e vídeo |
 | tradutor de MIPS (abaixo) | 0.1.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
 
-Próximos módulos: conversores de textura, paleta e XA; segunda parte do som (eco e voz por tom direto); GTE; biblioteca de desenho.
+Próximos módulos: segunda parte do som (eco e voz por tom direto); GTE; biblioteca de desenho.
 
 ## Por que funciona
 
@@ -128,9 +129,10 @@ The kit helps bring PS1 games to the N64. It grows one module at a time:
 |---|---|---|
 | [`som/`](som) | done (0.2.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays them on the N64 and measures the result against the original |
 | [`sistema/`](sistema) | done (0.3.0) | disc inside the ROM, controller and memory card saves, also for already decompiled projects |
+| [`dados/`](dados) | done (0.4.0) | converters: textures, palettes, music, speech and video |
 | MIPS translator (below) | 0.1.0 | brings PS1 machine code to the N64 when there is no decompilation |
 
-Next modules: texture, palette and XA converters; sound part two (reverb and direct-pitch voices); GTE; drawing library.
+Next modules: sound part two (reverb and direct-pitch voices); GTE; drawing library.
 
 ## Why it works
 

@@ -51,7 +51,7 @@ O SDK foi testado na branch `preview` da libdragon, commit `39d0d609`. O script 
 
 ## O que não faz (ainda)
 
-Eco, ruído do chip, modulação entre vozes, sequências (SEQ/SEP) e áudio XA. O jogo precisa usar bancos VAB; quem tem driver próprio precisa ligar as chamadas à mão. As amostras convertidas são do jogo: não publique.
+Eco, ruído do chip, modulação entre vozes e sequências (SEQ/SEP). Música e fala em XA ficam em [`dados/`](../dados). O jogo precisa usar bancos VAB; quem tem driver próprio precisa ligar as chamadas à mão. As amostras convertidas são do jogo: não publique.
 
 ---
 
@@ -92,4 +92,4 @@ Run `som/sdk/aplica.sh SDK_SOURCE SDK_INSTALL` once, convert the banks with `pyt
 
 ## What it does not do (yet)
 
-Reverb, chip noise, voice modulation, sequences (SEQ/SEP) and XA audio. The game must use VAB banks; games with their own driver need the calls wired by hand. Converted samples belong to the game: do not publish them.
+Reverb, chip noise, voice modulation and sequences (SEQ/SEP). XA music and speech live in [`dados/`](../dados). The game must use VAB banks; games with their own driver need the calls wired by hand. Converted samples belong to the game: do not publish them.

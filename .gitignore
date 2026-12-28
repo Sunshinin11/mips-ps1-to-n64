@@ -15,3 +15,8 @@ examples/som/filesystem/
 *.vab
 examples/sistema/filesystem/
 *.pak
+examples/dados/filesystem/
+*.sprite
+*.pal
+*.tim
+*.h264

@@ -14,6 +14,7 @@ typedef struct { CdlLOC pos; uint32_t size; char name[16]; } CdlFILE;
 typedef void (*CdlCB)(uint8_t, uint8_t *);
 enum { Setloc = 2, Play = 3, ReadN = 6, Stop = 8, Pause = 9, Setfilter = 13, Setmode = 14, GetlocL = 16, GetlocP = 17, ReadS = 27 };
 __attribute__((weak)) void cd64_toca(int lba, int arquivo, int canal) {}        /* o jogo pediu musica/fala deste setor; -1 = pare */
+__attribute__((weak)) int cd64_setor(void) { return -1; }                         /* em que setor a musica esta; -1 = nao toca */
 static int s_lba, s_arq, s_can; static bool s_lendo; static uint8_t s_modo; static CdlCB s_cs, s_cr, s_cl;
 static int bcd(int v) { return (v >> 4) * 10 + (v & 15); }
 static int pbcd(int v) { return (v / 10) << 4 | v % 10; }
@@ -38,7 +39,7 @@ int CdControl(uint8_t c, const uint8_t *p, uint8_t *r) {
     case Play: cd64_toca(s_lba, -1, 0); break;
     case ReadN: case ReadS: if (p) s_lba = CdPosToInt((const CdlLOC *)p); if (s_modo & 0x40) cd64_toca(s_lba, s_arq, s_can); else { s_lendo = true; } break;
     case Stop: case Pause: if (!s_lendo) cd64_toca(-1, 0, 0); s_lendo = false; break;
-    case GetlocL: case GetlocP: if (r) { memset(r, 0, 8); CdIntToPos(s_lba, (CdlLOC *)(r + (c == GetlocP ? 5 : 0))); } break;
+    case GetlocL: case GetlocP: if (r) { int l = cd64_setor(); memset(r, 0, 8); CdIntToPos(l >= 0 ? l : s_lba, (CdlLOC *)(r + (c == GetlocP ? 5 : 0))); } break;
     }
     if (r && c != GetlocL && c != GetlocP) r[0] = CdStatus();
     if (s_cs) s_cs(2, r);
