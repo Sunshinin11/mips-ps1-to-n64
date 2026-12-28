@@ -1,4 +1,5 @@
 BUILD_DIR = build
+SOURCE_DIR = .
 include $(N64_INST)/include/n64.mk
 SOM = ../../som
 CFLAGS += -I$(SOM)
@@ -8,11 +9,15 @@ filesystem/banco.vab: faz_banco.py
 filesystem/s/bancos.tab: filesystem/banco.vab $(SOM)/vab.py
 	python3 $(SOM)/vab.py filesystem/s $<
 $(BUILD_DIR)/som.dfs: filesystem/s/bancos.tab filesystem/banco.vab
-$(BUILD_DIR)/som64.o: $(SOM)/som64.c
+$(BUILD_DIR)/%.o: $(SOM)/%.c
 	@mkdir -p $(dir $@); $(CC) -c $(CFLAGS) -o $@ $<
-$(BUILD_DIR)/som.elf: $(BUILD_DIR)/main.o $(BUILD_DIR)/som64.o
+# o microcodigo precisa estar ao lado dos fontes para a regra do SDK
+rsp_eco64.S: $(SOM)/rsp_eco64.S
+	cp $< $@
+$(BUILD_DIR)/rsp_eco64.o: rsp_eco64.S
+$(BUILD_DIR)/som.elf: $(BUILD_DIR)/main.o $(BUILD_DIR)/som64.o $(BUILD_DIR)/eco64.o $(BUILD_DIR)/rsp_eco64.o
 som.z64: N64_ROM_TITLE = "SOM64"
 som.z64: $(BUILD_DIR)/som.dfs
 clean:
-	rm -rf $(BUILD_DIR) filesystem *.z64
+	rm -rf $(BUILD_DIR) filesystem rsp_eco64.S *.z64
 .PHONY: all clean

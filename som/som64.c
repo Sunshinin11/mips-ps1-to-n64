@@ -5,11 +5,15 @@
 #include "som64.h"
 #define NIVEIS 4                        /* a amostra e ate tres copias de meia taxa */
 #define FMAX 32000.0f                   /* acima disso, troca pela copia de meia taxa */
-#define FLIM 64000.0f                   /* o mais depressa que uma amostra sem copia e lida; dai em diante o tom trava */
+#define FLIM 96000.0f                   /* o mais depressa que uma amostra sem copia e lida; dai em diante o tom trava */
 typedef struct { uint8_t *vh; int ps, nid; const uint8_t *ids; uint8_t vol; } Banco;
-typedef struct { int id, ch, fase, env, ac; uint16_t a1, a2; float l, r; uint32_t t; } Voz;       /* fase: 0 parada, 1 ataque, 2 queda, 3 sustenta, 4 solta */
+typedef struct { int id, ch, fase, env, ac, niv; uint16_t a1, a2; float l, r; uint32_t t; bool eco; } Voz;       /* fase: 0 parada, 1 ataque, 2 queda, 3 sustenta, 4 solta */
 static SomCfg C; static bool s_on, s_mo; static uint32_t s_nk; static float s_mvol = 1;
 static uint8_t *s_tab; static const uint8_t *s_niv; static int s_nb, s_ns; static wav64_t **s_wav;
+static uint32_t s_ecof, s_ecoq;     /* vozes com eco fixado pelo jogo: quais, e com que valor */
+__attribute__((weak)) void eco64_canal(int ch, bool sim) {}      /* eco64.c */
+__attribute__((weak)) void eco64_passo(uint32_t us) {}
+__attribute__((weak)) bool som_eco(int m, float e, float d) { return false; }
 static Banco s_bk[SOM_BANCOS]; static Voz s_v[SOM_VOZES]; static int8_t s_cv[32];
 static wav64_t *s_mus; static float s_musv;
 static inline uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
@@ -17,9 +21,10 @@ static inline int rd16(const uint8_t *p) { return p[0] << 8 | p[1]; }
 static inline float ate1(float x) { return x > 1 ? 1 : x; }
 
 /* amostra tocada depressa demais usa uma copia de meia taxa: *hz desce junto e o tom fica igual */
-static wav64_t *amostra(int id, float *hz) {
+static wav64_t *amostra(int id, float *hz, int *niv) {
     if (id < 0 || id >= s_ns) return NULL;
     int k = 0; while (*hz > FMAX && k < s_niv[id]) { *hz *= .5f; k++; }
+    *niv = k;
     wav64_t **w = &s_wav[id * NIVEIS + k];
     if (!*w) { char f[64]; if (k) snprintf(f, sizeof f, "%s/%03d%c.wav64", C.pasta, id, 96 + k); else snprintf(f, sizeof f, "%s/%03d.wav64", C.pasta, id); *w = wav64_load(f, NULL); }
     return *w;
@@ -64,7 +69,7 @@ static void envelope(Voz *p, int n) {
         else if (p->fase == 4 && !p->env) return;
     }
 }
-static void volume(int v) { Voz *p = &s_v[v]; float e = p->env * (C.geral / 32767.0f) * s_mvol; mixer_ch_set_vol(p->ch, ate1(p->l * e), ate1(p->r * e)); }
+static void volume(int v) { Voz *p = &s_v[v]; float e = p->env * (C.geral / 32767.0f) * s_mvol, l = p->l * e, r = p->r * e; mixer_ch_set_vol(p->ch, l < -1 ? -1 : ate1(l), r < -1 ? -1 : ate1(r)); }
 
 void som_banco_fecha(int b) { if (b >= 0 && b < SOM_BANCOS && s_bk[b].vh) { free(s_bk[b].vh); s_bk[b].vh = NULL; } }
 /* o banco e reconhecido pelo proprio cabecalho: a mesma conta que o vab.py fez */
@@ -104,14 +109,14 @@ int som_toca_nota(int v, int b, int prog, int tn, int note, int fine, float vol,
     if (vag <= 0 || vag >= k->nid) return -1;
     int id = rd16(k->ids + vag * 2), fi = (fine + t[5]) / 8, st = note + 60 - t[4];
     if (fi >= 16) { st++; fi -= 16; }
-    float hz = 44100.0f * exp2f((st * 16 + fi) / 192.0f - 5); wav64_t *w = amostra(id, &hz);
+    float hz = 44100.0f * exp2f((st * 16 + fi) / 192.0f - 5); int nv; wav64_t *w = amostra(id, &hz, &nv);
     if (!w) return -1;
     if (hz > FLIM) hz = FLIM;
     vol = vol * k->vol * mv * t[2] / (127.0f * 127 * 127 * 127); float L = vol, R = vol; int pp[3] = { t[3], mp, pan };
     for (int i = 0; i < 3; i++) if (pp[i] < 64) R = R * pp[i] / 63; else L = L * (127 - pp[i]) / 63;
     if (s_mo) L = R = L > R ? L : R;
     int c = canal(v); Voz *p = &s_v[v];
-    p->id = id; p->l = L * L; p->r = R * R; p->a1 = t[16] | t[17] << 8; p->a2 = t[18] | t[19] << 8; p->env = p->ac = 0; p->fase = 1;
+    p->id = id; p->niv = nv; p->eco = s_ecof >> v & 1 ? s_ecoq >> v & 1 : t[1] >> 2 & 1; eco64_canal(c, p->eco); p->l = L * L; p->r = R * R; p->a1 = t[16] | t[17] << 8; p->a2 = t[18] | t[19] << 8; p->env = p->ac = 0; p->fase = 1;
     envelope(p, 400); w->wave.frequency = hz; volume(v); wav64_play(w, c);
     mixer_ch_set_freq(c, hz); return v;                 /* a mesma amostra no mesmo canal ficaria com o tom da vez anterior */
 }
@@ -126,6 +131,52 @@ int som_estado(int v) { return v < 0 || v >= SOM_VOZES || !s_v[v].fase ? 0 : s_v
 void som_queda(uint32_t m, int t) { for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1) s_v[v].a2 = (s_v[v].a2 & ~31) | (t & 31); }
 void som_mono(bool m) { s_mo = m; }
 void som_mestre(float v) { s_mvol = v; som_musica_vol(s_musv); }
+
+void som_eco_vozes(uint32_t m, bool sim) {
+    s_ecof |= m; s_ecoq = sim ? s_ecoq | m : s_ecoq & ~m;
+    for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1 && s_v[v].fase) { s_v[v].eco = sim; if (s_v[v].ch >= 0) eco64_canal(s_v[v].ch, sim); }
+}
+
+/* ---- voz por tom direto. A memoria de som do PS1 nao existe aqui: de cada envio do jogo fica so a lista "neste endereco comeca a amostra N" */
+typedef struct { uint32_t h, bytes; uint16_t id, nada; } Solta;
+_Static_assert(sizeof(Solta) == 12, "a tabela do arquivo e usada no lugar");
+#define RAM_MAX 512
+static const Solta *s_so; static int s_nso; static struct { uint32_t end; int16_t id; } s_r[RAM_MAX]; static int s_nr;
+static struct { uint32_t end, ini, h, n; int pre, ultima; uint8_t resto[16]; int nresto; } s_x;     /* leitura em andamento: a amostra pode chegar em pedacos */
+static void ram_poe(uint32_t e, int id) { int i = 0; while (i < s_nr && s_r[i].end != e) i++; if (i == s_nr) { if (s_nr == RAM_MAX) { debugf("som64: amostras demais na memoria de som\n"); return; } s_nr++; } s_r[i].end = e; s_r[i].id = id; }
+static void ram_bloco(uint32_t e, const uint8_t *b) {
+    uint32_t w[4]; memcpy(w, b, 16);
+    if (!s_x.n && !(w[0] | w[1] | w[2] | w[3])) { s_x.pre++; return; }          /* silencio antes da amostra: o jogo pode apontar para ele ou para depois */
+    if (!s_x.n) { s_x.ini = e; s_x.h = 0x811C9DC5; }
+    for (int i = 0; i < 4; i++) s_x.h = (s_x.h ^ w[i]) * 0x01000193;
+    s_x.n += 16; if (!(b[1] & 1)) return;
+    int a = 0, z = s_nso - 1, id = -1; while (a <= z) { int m = (a + z) / 2; if (s_so[m].h == s_x.h) { if (s_so[m].bytes == s_x.n) id = s_so[m].id; break; } if (s_so[m].h < s_x.h) a = m + 1; else z = m - 1; }
+    if (id < 0 && s_x.n > 16) debugf("som64: amostra desconhecida em %05lx (%lu bytes): inclua o arquivo dela em vab.py --soltas\n", (unsigned long)s_x.ini, (unsigned long)s_x.n);
+    for (int i = 0; id >= 0 && i <= s_x.pre && i < 4; i++) ram_poe(s_x.ini - i * 16, id);
+    s_x.n = 0; s_x.pre = 0;
+}
+void som_ram(uint32_t e, const void *d, int n) {
+    const uint8_t *b = d; if (!s_on || n <= 0) return;
+    int j = 0; for (int i = 0; i < s_nr; i++) if (s_r[i].end < e || s_r[i].end >= e + n) s_r[j++] = s_r[i];
+    s_nr = j; if (e != s_x.end) memset(&s_x, 0, sizeof s_x);
+    s_x.end = e + n; uint32_t p = e - s_x.nresto;
+    while (n > 0) {
+        if (!s_x.nresto && n >= 16) { ram_bloco(p, b); b += 16; n -= 16; p += 16; continue; }
+        s_x.resto[s_x.nresto++] = *b++; n--; if (s_x.nresto == 16) { ram_bloco(p, s_x.resto); s_x.nresto = 0; p += 16; }
+    }
+}
+int som_amostra(uint32_t e) { for (int i = 0; i < s_nr; i++) if (s_r[i].end == e) return s_r[i].id; return -1; }
+int som_toca_direto(int v, int id, int pitch, int l, int r, uint16_t a1, uint16_t a2) {
+    if (!s_on || v < 0 || v >= SOM_VOZES) return -1;
+    float hz = (pitch > 0x3FFF ? 0x3FFF : pitch) * (44100.0f / 4096); int nv; wav64_t *w = amostra(id, &hz, &nv); if (!w) { som_corta(v); return -1; }
+    if (hz > FLIM) hz = FLIM;
+    int c = canal(v); Voz *p = &s_v[v]; p->id = id; p->niv = nv; p->eco = s_ecoq >> v & 1; eco64_canal(c, p->eco); p->l = l / 16383.0f; p->r = r / 16383.0f; p->a1 = a1; p->a2 = a2; p->env = p->ac = 0; p->fase = 1;
+    envelope(p, 400); w->wave.frequency = hz; volume(v); wav64_play(w, c); mixer_ch_set_freq(c, hz); return v;
+}
+void som_tom(int v, int pitch) { if (v < 0 || v >= SOM_VOZES || !s_on || !toca(v)) return; float hz = (pitch > 0x3FFF ? 0x3FFF : pitch) * (44100.0f / 4096) / (1 << s_v[v].niv); mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
+void som_volume_direto(int v, int l, int r) { if (v < 0 || v >= SOM_VOZES) return; s_v[v].l = l / 16383.0f; s_v[v].r = r / 16383.0f; if (s_on && toca(v)) volume(v); }
+void som_adsr(int v, uint16_t a1, uint16_t a2) { if (v >= 0 && v < SOM_VOZES) { s_v[v].a1 = a1; s_v[v].a2 = a2; } }
+int som_envelope(int v) { return v < 0 || v >= SOM_VOZES || !s_v[v].fase ? 0 : s_v[v].env; }
 
 /* o conversor arredonda o arquivo para um numero par de amostras; com sobra depois do ponto de volta o decodificador lia alem do fim */
 bool som_musica(const char *arq, float ini, float vol) {
@@ -160,6 +211,7 @@ void som_init(const SomCfg *c) {
     for (int i = 0; i < SOM_VOZES; i++) s_v[i].id = s_v[i].ch = -1;
     char f[64]; int n; snprintf(f, sizeof f, "%s/bancos.tab", C.pasta); s_tab = asset_load(f, &n);
     s_nb = rd32(s_tab); s_ns = rd32(s_tab + 4); s_niv = s_tab + n - s_ns; s_wav = calloc(s_ns * NIVEIS, sizeof *s_wav); s_on = true;
+    snprintf(f, sizeof f, "%s/soltas.tab", C.pasta); FILE *q = fopen(f, "rb"); if (q) { fclose(q); s_so = asset_load(f, &n); s_nso = n / sizeof *s_so; }
 }
 void som_enche(void) { if (s_on) mixer_try_play(); }
 void som_passo(int n) {
@@ -171,5 +223,5 @@ void som_passo(int n) {
         if (!toca(v)) { som_corta(v); continue; }
         envelope(p, t); if (p->fase == 4 && !p->env) som_corta(v); else volume(v);
     }
-    som_enche();
+    eco64_passo((uint32_t)((uint64_t)t * 1000000 / 44100)); som_enche();
 }

@@ -1,8 +1,89 @@
+diff --git a/include/mixer.h b/include/mixer.h
+index ecf10c5a1..99b79b3a9 100644
+--- a/include/mixer.h
++++ b/include/mixer.h
+@@ -651,6 +651,14 @@ void mixer_poll(int16_t *out, int nsamples);
+ LIBDRAGON_PREVIEW_API
+ void mixer_try_play(void);
+ 
++/**
++ * @brief Install an effect send on a set of channels.
++ *
++ * Channels in @p mask are mixed before the others. @p fn is called once per round, right
++ * after them, to enqueue RSP commands that process the mix accumulated so far. NULL removes it.
++ */
++void mixer_set_send(uint32_t mask, void (*fn)(void *ctx, int nsamples), void *ctx);
++
+ /**
+  * @brief Callback invoked by mixer_poll at a specified time
+  * 
 diff --git a/src/audio/mixer.c b/src/audio/mixer.c
-index 7fc80db9b..3831c4773 100644
+index 7fc80db9b..099a06ad6 100644
 --- a/src/audio/mixer.c
 +++ b/src/audio/mixer.c
-@@ -2586,7 +2586,7 @@ void mixer_try_play(void)
+@@ -1937,6 +1937,10 @@ static void mixer_refresh_max_ns(int ch) {
+ // The result is always even, so that each round advances the output pointer by
+ // a multiple of 8 bytes and MIX_FLUSH can DMA the accumulator out as-is
+ // (see #mixer_poll_async).
++static uint32_t mixer_send_mask;
++static void (*mixer_send_fn)(void *ctx, int ns);
++static void *mixer_send_ctx;
++
+ static int mixer_round_length(int max_ns) {
+ 	int ns = MIN(max_ns, MIXER_MAX_SAMPLES_PER_ROUND);
+ 
+@@ -1964,6 +1968,9 @@ static int mixer_round_length(int max_ns) {
+ 		}
+ 	}
+ 
++	if (mixer_send_fn && ns >= 8)
++		return ns & ~7;
++
+ 	// Truncate to an even number of samples. Stopping one sample before a
+ 	// constraint is always safe (the next round resumes there); the only
+ 	// exception is a limit exactly one sample away, where we mix one sample
+@@ -2211,6 +2218,14 @@ static void mixer_wait_channel_dma(int ch) {
+ //
+ // Phase A kicks all streamed fetches so PI DMAs pipeline across channels;
+ // Phase B waits for each channel's DMA only when about to emit its command.
++/* The channels in @p mask are mixed first in every round; @p fn is then called to
++ * enqueue RSP commands that work on ACCUM, before the other channels are added.
++ * Rounds are cut to a multiple of 8 samples while a send is installed. */
++void mixer_set_send(uint32_t mask, void (*fn)(void *ctx, int ns), void *ctx)
++{
++	mixer_send_mask = mask; mixer_send_fn = fn; mixer_send_ctx = ctx;
++}
++
+ static void mixer_emit_round(int32_t *out, int ns, mixer_fx16_t gvol, int64_t tick) {
+ 	bool clear_accum = true;
+ 
+@@ -2244,7 +2259,10 @@ static void mixer_emit_round(int32_t *out, int ns, mixer_fx16_t gvol, int64_t ti
+ 
+ 	// Phase B: emit, syncing each channel's DMA at the last moment.
+ 	PROFILE_SCOPE(PS_MIXER_CMD) {
++	for (int pass = mixer_send_fn ? 0 : 1; pass < 2; pass++) {
+ 	for (int ch = 0; ch < Mixer.hi_ch; ch++) {
++		if (mixer_send_fn && ((mixer_send_mask >> ch) & 1) == (uint32_t)pass)
++			continue;
+ 		mixer_channel_t *c = &Mixer.channels[ch];
+ 		mixer_channel_t *owner = (c->flags & CH_FLAGS_STEREO_SUB) ? c-1 : c;
+ 		uint32_t flags = c->flags & (CH_FLAGS_BPS_SHIFT | CH_FLAGS_16BIT |
+@@ -2336,6 +2354,14 @@ static void mixer_emit_round(int32_t *out, int ns, mixer_fx16_t gvol, int64_t ti
+ 			mixer_emit_channel(ch, flags, vol, pos, step, len, loop_len, ptr, ns);
+ 		}
+ 	}
++	if (pass == 0 && !(ns & 7)) {
++		if (clear_accum) {
++			mixer_emit_channel(0, CH_FLAGS_CLEAR_ACCUM, (mixer_round_vol_t){0}, 0, 0, 0, 0, NULL, ns);
++			clear_accum = false;
++		}
++		mixer_send_fn(mixer_send_ctx, ns);
++	}
++	}
+ 
+ 	PROFILE_START(PS_MIXER_RSPQ, 1);
+ 	// All channels were silent: the accumulator must still be cleared before
+@@ -2586,7 +2612,7 @@ void mixer_try_play(void)
  		// queued, so leave the rest for the next frame rather than spending
  		// it here. With nothing queued the wait is unavoidable: the AI needs
  		// samples now.

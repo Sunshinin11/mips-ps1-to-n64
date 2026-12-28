@@ -28,6 +28,18 @@ void som_queda(uint32_t vozes, int tempo);       /* troca o tempo de queda (0 a 
 void som_mono(bool sim);
 void som_mestre(float v);
 int  som_tons(int banco, int prog, int tom, int *nota_min, int *nota_max);      /* 0 se o tom nao existe: para tocadores de sequencia */
+/* ---- eco: os modos da biblioteca do PS1, calculados no RSP. Precisa de eco64.c e rsp_eco64.S no projeto */
+enum { SOM_ECO_NADA, SOM_ECO_SALA, SOM_ECO_ESTUDIO_A, SOM_ECO_ESTUDIO_B, SOM_ECO_ESTUDIO_C, SOM_ECO_SALAO, SOM_ECO_ESPACIAL, SOM_ECO_REPETE, SOM_ECO_ATRASO, SOM_ECO_CANO };     /* = SS_REV_TYPE_* */
+bool som_eco(int modo, float esq, float dir);   /* forca 0 a 1 (no PS1: profundidade / 127, ou volume / 0x7FFF). Trocar so a forca e barato */
+void som_eco_vozes(uint32_t vozes, bool sim);   /* fixa quem leva eco; sem isto vale o que o banco marca em cada tom */
+/* ---- voz por tom direto, para jogos com driver proprio (AKAO e outros), que falam com o chip por endereco e pitch. Amostras: vab.py --soltas */
+void som_ram(uint32_t end, const void *adpcm, int bytes);       /* o jogo mandou amostras para este endereco do som. Guarda so quem esta onde; aceita em pedacos */
+int  som_amostra(uint32_t end);                                 /* numero da amostra que comeca ali; -1 se desconhecida */
+int  som_toca_direto(int voz, int amostra, int pitch, int esq, int dir, uint16_t adsr1, uint16_t adsr2);    /* pitch 0x1000 = 44100 Hz; volumes -0x3FFF a 0x3FFF */
+void som_tom(int voz, int pitch);                               /* muda o tom da nota que esta tocando */
+void som_volume_direto(int voz, int esq, int dir);
+void som_adsr(int voz, uint16_t adsr1, uint16_t adsr2);
+int  som_envelope(int voz);                                     /* 0 a 0x7FFF, como o ENVX */
 /* musica ou fala em arquivo (wav64), nos dois canais depois das vozes */
 bool som_musica(const char *arq, float inicio_s, float vol);
 void som_musica_vol(float vol);
