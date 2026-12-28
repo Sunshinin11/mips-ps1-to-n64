@@ -12,8 +12,9 @@ v = Vram(); v.tim(tim); m = Malha(v); saida = b''
 def norm(n): l = math.sqrt(sum(c * c for c in n)); return tuple(c / l for c in n)
 def objeto(V, N, F, osso=None, dupla=False):
     """V pontos, N normais (uma por ponto), F (indices, uv)"""
-    global saida; o = m.objeto(forma=osso is None, ossos=max(osso) + 1 if osso else 0); V = [tuple(map(round, p)) for p in V]; N = [tuple(round(c * 4096) for c in n) for n in N]
-    for q, uv in F: o.face([V[i] for i in q], None, [N[i] for i in q], uv, TP, CL, dupla=dupla, **({'osso': [osso[i] for i in q]} if osso else {'ponto': q, 'pnormal': q}))
+    global saida; o = m.objeto(forma=osso is None, ossos=6 if osso else 0); V = [tuple(map(round, p)) for p in V]; N = [tuple(round(c * 4096) for c in n) for n in N]
+    def canto(i): k = osso[i] - 100; x, y, z = V[i]; return osso[i] if k < 0 else ([(k, .5, V[i]), (k + 1, .5, (x, y - 120, z))], [(k, .5, N[i]), (k + 1, .5, N[i])])
+    for q, uv in F: o.face([V[i] for i in q], None, [N[i] for i in q], uv, TP, CL, dupla=dupla, **({'osso': [canto(i) for i in q]} if osso else {'ponto': q, 'pnormal': q}))
     saida += struct.pack('>HH', len(V), len(F)) + b''.join(struct.pack('>hhhh', *p, osso[i] if osso else 0) for i, p in enumerate(V)) + b''.join(struct.pack('>hhhh', *n, 0) for n in N) + b''.join(struct.pack('>4H8B', *q, *[c for t in uv for c in t]) for q, uv in F)
 def grade(n, k, volta=False, uv=lambda i, j: (0, 0)):            # n colunas, k linhas
     c = n if volta else n + 1; F = []
@@ -27,9 +28,11 @@ R = 200; B = [(math.sin(math.pi * (j + .5) / 13) * math.cos(2 * math.pi * i / 16
 objeto([tuple(R * c for c in p) for p in B], B, grade(16, 12, True, lambda i, j: (i % 4 * 32, j % 4 * 32, 31)))
 nariz = [(0, 0, -150 * max(0, -z) ** 12) for x, y, z in B]; ovo = [(-60 * x, 110 * y, -60 * z) for x, y, z in B]
 saida += b''.join(struct.pack('>hhhh', *map(round, p), 0) for D in (nariz, ovo) for p in D)
-# braco: 6 ossos de 120 de comprimento, dois aneis de 10 pontos por osso; a faixa entre os aneis de ossos vizinhos liga os dois
+# braco: 6 ossos de 120 de comprimento, dois aneis de 10 pontos por osso; a faixa entre os aneis liga ossos vizinhos. No meio dela, um anel de costura: cada
+# ponto e a media dos dois ossos (osso 100 + k: entre k e k + 1)
 V, N, O = [], [], []
-for a in range(12):
-    for i in range(10): t = 2 * math.pi * i / 10; r = 70 - a * 4; V.append((math.cos(t) * r, 25 + a % 2 * 70, math.sin(t) * r)); N.append((math.cos(t), 0, math.sin(t))); O.append(a // 2)
-objeto(V, N, grade(10, 11, True, lambda i, j: (i % 5 * 24, j % 5 * 24, 23)), O)
+for a in range(17):
+    k, w = divmod(a, 3)
+    for i in range(10): t = 2 * math.pi * i / 10; r = 70 - a * 2.6; V.append((math.cos(t) * r, (25, 95, 120)[w], math.sin(t) * r)); N.append((math.cos(t), 0, math.sin(t))); O.append(100 + k if w == 2 else k)
+objeto(V, N, grade(10, 16, True, lambda i, j: (i % 5 * 24, j % 5 * 24, 23)), O)
 n = m.grava(P + '/cena.m64'); print('cena.m64: %s, %d KB' % (m.resumo(), n + 1023 >> 10)); open(P + '/cena.bin', 'wb').write(saida)

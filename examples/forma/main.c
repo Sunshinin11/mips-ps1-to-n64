@@ -33,9 +33,16 @@ static void braco(int t, const MATRIX *cam) {
 }
 /* ------------------------------------------------- jeito do PS1: cada ponto e cada face pelo processador */
 static void luz(const MATRIX *o) { MATRIX l; MulMatrix0(&s_luz, (MATRIX *)o, &l); SetLightMatrix(&l); }
+/* ponto de costura: media de dois ossos vizinhos, projetada de novo */
+static void costura(const MATRIX *m, const SVECTOR *v, const SVECTOR *n, DVECTOR *s, short *z, CVECTOR *c) {
+    SVECTOR b = *v, u, w; b.vy -= 120; VECTOR p, q; long f, k; const CVECTOR cor = { 128, 128, 128, 0x3C }; MATRIX id = { { { 4096, 0, 0 }, { 0, 4096, 0 }, { 0, 0, 4096 } }, { 0 } };
+    SetRotMatrix((MATRIX *)&m[0]); SetTransMatrix((MATRIX *)&m[0]); RotTrans((SVECTOR *)v, &p, &f); SetRotMatrix((MATRIX *)&m[1]); SetTransMatrix((MATRIX *)&m[1]); RotTrans(&b, &q, &f); u = (SVECTOR){ (p.vx + q.vx) / 2, (p.vy + q.vy) / 2, (p.vz + q.vz) / 2 };
+    ApplyMatrix((MATRIX *)&m[0], (SVECTOR *)n, &p); ApplyMatrix((MATRIX *)&m[1], (SVECTOR *)n, &q); p.vx += q.vx; p.vy += q.vy; p.vz += q.vz; VectorNormalS(&p, &w);
+    SetRotMatrix(&id); SetTransMatrix(&id); *z = RotTransPers(&u, (long *)s, &k, &f); SetLightMatrix(&s_luz); NormalColorCol(&w, (CVECTOR *)&cor, c);
+}
 static void ps1(const Modelo *o, const SVECTOR *v, const SVECTOR *n, const MATRIX *mat, bool ossos, bool dupla, u_long *ot) {
     static DVECTOR s[256]; static short z[256]; static CVECTOR c[256]; const CVECTOR k = { 128, 128, 128, 0x3C }; int osso = -1;
-    for (int i = 0; i < o->nv; i++) { int q = ossos ? o->v[i].pad : 0; if (q != osso) { osso = q; luz(&mat[q]); SetRotMatrix((MATRIX *)&mat[q]); SetTransMatrix((MATRIX *)&mat[q]); } long p, f; z[i] = RotTransPers((SVECTOR *)&v[i], (long *)&s[i], &p, &f); NormalColorCol((SVECTOR *)&n[i], (CVECTOR *)&k, &c[i]); }
+    for (int i = 0; i < o->nv; i++) { int q = ossos ? o->v[i].pad : 0; if (q >= 100) { costura(&mat[q - 100], &v[i], &n[i], &s[i], &z[i], &c[i]); osso = -1; continue; } if (q != osso) { osso = q; luz(&mat[q]); SetRotMatrix((MATRIX *)&mat[q]); SetTransMatrix((MATRIX *)&mat[q]); } long p, f; z[i] = RotTransPers((SVECTOR *)&v[i], (long *)&s[i], &p, &f); NormalColorCol((SVECTOR *)&n[i], (CVECTOR *)&k, &c[i]); }
     for (int i = 0; i < o->nf; i++) {
         const Face *f = &o->f[i]; int a = f->i[0], b = f->i[1], d = f->i[2], e = f->i[3]; if (!dupla && (s[b].vx - s[a].vx) * (s[d].vy - s[a].vy) - (s[d].vx - s[a].vx) * (s[b].vy - s[a].vy) <= 0) continue;
         int m = (z[a] + z[b] + z[d] + z[e]) >> 2; if (m <= 0 || m >= OTN) continue; POLY_GT4 *p = (void *)s_pp; s_pp += sizeof *p; setPolyGT4(p); setXY4(p, s[a].vx, s[a].vy, s[b].vx, s[b].vy, s[d].vx, s[d].vy, s[e].vx, s[e].vy);

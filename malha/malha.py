@@ -13,6 +13,8 @@ Jogo com formato proprio de modelo: use como biblioteca.
 Modelo que muda de forma (rosto, pano, quadros de animacao): m.objeto(forma=True) e face(..., ponto=[indices], pnormal=[indices]); no jogo, malha64_poe recebe as
 listas de pontos e normais nessa ordem. Personagem com faces que ligam dois ossos: m.objeto(ossos=N) e face(..., osso=[um por canto]), com pos e normal nas
 coordenadas do proprio osso; no jogo, malha64_desenha_ossos recebe uma MATRIX por osso.
+Costura (canto que mistura ossos, ou com a normal de outro osso): no lugar do numero do osso, o par ([(osso, peso, (x, y, z)), ...], [(osso, peso, (nx, ny, nz)), ...]),
+com pesos que somam 1. Uma face que precise ser cortada entre dois ossos vira costura sozinha.
 Cor: 128 = cor cheia da textura, como no PS1. Quadrado na ordem do PS1 (0 1 / 2 3). A frente e o sentido do relogio na tela."""
 import math, os, struct, sys
 MAXV = 60                                                                    # pontos por leva: cabem 70 no RSP, e a sobra guarda os indices
@@ -50,8 +52,17 @@ def caixa(v):
 def normal565(n):
     l = math.sqrt(sum(c * c for c in n)) or 1; k = [max(-a - 1, min(a, round(c / l * (a + .5)))) for c, a in zip(n, (15, 31, 15))]; return (k[0] & 31) << 11 | (k[1] & 63) << 5 | k[2] & 31
 
+def junta(L):
+    """pesos em 1/4096; o mesmo ponto do mesmo osso entra uma vez so"""
+    d = {}
+    for b, w, x in L: k = (b, tuple(round(c) for c in x)); d[k] = d.get(k, 0) + w
+    return tuple((b, w, x) for (b, x), w in sorted(d.items()))
 class Objeto:
-    def __init__(s, m, forma=False, ossos=0): s.m = m; s.f = []; s.tipo = 2 if ossos else 1 if forma else 0; s.ossos = ossos; s.np = s.nn = 0; s.meios = ({}, {})
+    def __init__(s, m, forma=False, ossos=0): s.m = m; s.f = []; s.tipo = 2 if ossos else 1 if forma else 0; s.ossos = ossos; s.np = s.nn = 0; s.meios = ({}, {}); s.cost = ({}, {})
+    def costura(s, p, n): return s.cost[0].setdefault(junta(p), len(s.cost[0])), s.cost[1].setdefault(junta(n), len(s.cost[1])) if n else 0
+    def influencias(s, v):
+        if v[6] == s.ossos: return [list(d)[i] for d, i in zip(s.cost, (v[4], v[5]))] if v[1] else [list(s.cost[0])[v[4]], []]
+        return [[(v[6], 1, v[0])], [(v[6], 1, v[1])] if v[1] else []]
     def meio(s, k, a, b): c = (min(a, b), max(a, b)); return a if a == b else -1 - s.meios[k].setdefault(c, len(s.meios[k]))      # ponto criado na divisao: negativo
     def face(s, pos, cor=None, normal=None, uv=None, pagina=0, clut=0, dupla=False, semi=False, abr=None, ponto=None, pnormal=None, osso=None):
         """normal: uma por face ou uma por canto; None = sem luz. cor: idem"""
@@ -60,6 +71,10 @@ class Objeto:
         if s.tipo == 1 and (ponto is None or normal is not None and pnormal is None): raise ValueError('objeto com forma: diga ponto e pnormal de cada face')
         if s.tipo == 2 and osso is None: raise ValueError('objeto com ossos: diga o osso de cada canto')
         pt = list(ponto) if s.tipo == 1 else [0] * n; pn = (list(pnormal) * n)[:n] if s.tipo == 1 and normal is not None else [0] * n; os_ = list(osso) if s.tipo == 2 else [0] * n
+        if s.tipo == 2:
+            pos = list(pos)
+            for i in range(n):
+                if not isinstance(os_[i], int): pt[i], pn[i] = s.costura(*os_[i]); pos[i] = (0, 0, 0); nr[i] = nr[i] and (0, 0, 4096); os_[i] = s.ossos
         if s.tipo == 1: s.np = max(s.np, *[i + 1 for i in pt]); s.nn = max(s.nn, *[i + 1 for i in pn]) if normal is not None else s.nn
         v = [(tuple(map(float, pos[i])), nr[i], tuple(cor[i]), None if uv[i] is None else tuple(map(float, uv[i])), pt[i], pn[i], os_[i]) for i in range(n)]
         tex = None if uv[0] is None else (pagina & 0x19F if pagina >> 7 & 3 < 3 else pagina & 0x11F, clut if (pagina >> 7 & 3) < 2 else 0)
@@ -72,10 +87,11 @@ class Malha:
         """triangulo que usa mais textura do que cabe: corta ao meio a maior aresta (na textura), ate caber"""
         v, tex = f[0], f[1]; m = 3 if f[4] else tex[0] >> 7 & 3; b = caixa(v)
         if cabe(m, b[2] - b[0] + 1, b[3] - b[1] + 1): return [f]
-        s.divididos += 1; L = [i for i in range(3) if v[i][6] == v[(i + 1) % 3][6]]
-        if not L: raise ValueError('face com tres ossos e textura maior que a memoria de textura do N64: divida a face no modelo')
-        i = max(L, key=lambda i: sum((v[i][3][k] - v[(i + 1) % 3][3][k]) ** 2 for k in (0, 1))); p, q, r = v[i], v[(i + 1) % 3], v[(i + 2) % 3]; med = lambda x, y: None if x is None else tuple((c + d) / 2 for c, d in zip(x, y))
-        c = tuple(med(p[k], q[k]) for k in range(4)) + (o.meio(0, p[4], q[4]), o.meio(1, p[5], q[5]), p[6]); return s.divide(([p, c, r],) + f[1:], o) + s.divide(([c, q, r],) + f[1:], o)
+        s.divididos += 1; i = max(range(3), key=lambda i: sum((v[i][3][k] - v[(i + 1) % 3][3][k]) ** 2 for k in (0, 1))); p, q, r = v[i], v[(i + 1) % 3], v[(i + 2) % 3]; med = lambda x, y: None if x is None else tuple((c + d) / 2 for c, d in zip(x, y))
+        if o.tipo == 2 and (p[6] != q[6] or p[6] == o.ossos):                       # meio entre ossos: costura
+            k = [o.influencias(x) for x in (p, q)]; pt, pn = o.costura(*[[(b, w / 2, x) for a in k for b, w, x in a[j]] for j in (0, 1)]); c = ((0, 0, 0), p[1] and (0, 0, 4096), med(p[2], q[2]), med(p[3], q[3]), pt, pn, o.ossos)
+        else: c = tuple(med(p[k], q[k]) for k in range(4)) + (o.meio(0, p[4], q[4]), o.meio(1, p[5], q[5]), p[6])
+        return s.divide(([p, c, r],) + f[1:], o) + s.divide(([c, q, r],) + f[1:], o)
     def textura(s, tex, r, var):
         """pedaco r = (u0, v0, w, h); var: 0 todas as cores, 1 so as opacas, 2 so as semitransparentes, 3 semitransparentes para somar, 4 para subtrair"""
         k = (tex, r, var)
@@ -197,9 +213,10 @@ def corta(I, cabe_):
             out[-1] += [s[0] | (0x8000 if out[-1] else 0)] + s[1:n]; s = s[n - 2:] if n < len(s) else []
     return out
 
+def vert(a, z): return struct.pack('>hhhHhhhHBBBBBBBBhhhh', *a[0], a[1], *z[0], z[1], *a[2], *z[2], *a[3], *z[3])
 def empacota(O, T):
     """formato .m64 (malha64.h): cabecalho, objetos, grupos, levas, texturas, dados. Enderecos sao posicoes no arquivo; malha64_abre os troca por ponteiros"""
-    n = 16; po = n; n += len(O) * 52; pt = n; n += len(T) * 16; pg = n; n += sum(len(o[3]) for o in O) * 12; pp = n; n += sum(len(g[4]) for o in O for g in o[3]) * 16; D = bytearray(); ini = n + 15 & ~15
+    n = 16; po = n; n += len(O) * 56; pt = n; n += len(T) * 16; pg = n; n += sum(len(o[3]) for o in O) * 12; pp = n; n += sum(len(g[4]) for o in O for g in o[3]) * 16; D = bytearray(); ini = n + 15 & ~15
     def dado(b, al=16):
         while len(D) % al: D.append(0)
         q = len(D); D.extend(b); return ini + q
@@ -208,7 +225,7 @@ def empacota(O, T):
     for e, c, raio, gs, tri, o in O:
         VT = []; mapa = b''; real = lambda k, i: 0xFFFF if i is None else i if i >= 0 else (o.nn if k else o.np) - 1 - i
         ob += struct.pack('>hhhBBIHHI', *[max(-32768, min(32767, x)) for x in c], e, o.tipo, raio, len(gs), min(65535, tri), pg + ng * 12) + bytes(4); fim = len(ob)
-        pb = b''
+        pb = pc = b''; VC = []
         for tex, luz, dupla, semi, ps in gs:
             gr += struct.pack('>hBBHHI', tex, luz | dupla << 1 | (semi is not None) << 2, semi or 0, len(ps), 0, pp + np * 16); ng += 1
             for V, I in ps:
@@ -216,9 +233,10 @@ def empacota(O, T):
                 for q in sorted({v[6] for v in V}):                                      # um osso de cada vez, em pares de pontos
                     for v in (l := [v for v in V if v[6] == q]): de[V.index(v)] = len(N); N.append(v)
                     if len(l) & 1: N.append(l[-1])
-                    cg += struct.pack('>HH', q, len(l) + 1 & ~1)
+                    c_ = o.tipo == 2 and q == o.ossos; l += [l[-1]] * (len(l) & 1); cg += struct.pack('>HHI', q, len(l), (len(VC) if c_ else len(N) - len(l)) * 16)
+                    if c_: VC += l; pc += b''.join(vert(a, z) for a, z in zip(l[::2], l[1::2]))
                 V = N; I = [de[i & 0x7FFF] | i & 0x8000 for i in I]
-                for a, z in zip(V[::2], V[1::2]): b += struct.pack('>hhhHhhhHBBBBBBBBhhhh', *a[0], a[1], *z[0], z[1], *a[2], *z[2], *a[3], *z[3])
+                b = b''.join(vert(a, z) for a, z in zip(V[::2], V[1::2]))
                 ls = corta(I, (70 - len(V)) * 18 - 4); tab = b''.join(struct.pack('>HHI', len(l), 0, dado(struct.pack('>%dH' % len(l), *l), 8)) for l in ls); pa += struct.pack('>HHIII', len(V), len(ls), len(VT) * 16 if o.tipo == 1 else dado(b), dado(tab, 8), dado(cg, 4) if o.tipo == 2 else 0); np += 1
                 if o.tipo == 1: VT += V; pb = pb + b
         ex = [0] * 10
@@ -227,10 +245,13 @@ def empacota(O, T):
         if o.tipo == 2:
             es = b''
             for q in range(o.ossos):
-                P = [v[0] for f in o.f for v in f[0] if v[6] == q]; cc = [(min(p[k] for p in P) + max(p[k] for p in P)) / 2 for k in range(3)] if P else [0] * 3; es += struct.pack('>hhhH', *map(round, cc), math.ceil(max(math.dist(p, cc) for p in P)) + 1 if P else 0xFFFF)
+                P = [v[0] for f in o.f for v in f[0] if v[6] == q] + [x for c in o.cost[0] for b, w, x in c if b == q]; cc = [(min(p[k] for p in P) + max(p[k] for p in P)) / 2 for k in range(3)] if P else [0] * 3; es += struct.pack('>hhhH', *map(round, cc), math.ceil(max(math.dist(p, cc) for p in P)) + 1 if P else 0xFFFF)
             ex[5] = o.ossos; ex[9] = dado(es, 4)
-        ob += struct.pack('>6H4I', *ex)
-    cab = b'M642' + struct.pack('>HHII', len(O), len(T), po, pt); r = cab + ob + tx + gr + pa; return r + bytes(ini - len(r)) + bytes(D) + bytes(-len(D) % 16)
+            if VC:
+                inf = lambda d: b''.join(struct.pack('>BBHffff', b, i == len(c) - 1, 0, w, *[y * w / 4096 for y in x]) for c in d for i, (b, w, x) in enumerate(c))
+                ex[:5] = [len(VC), len(o.cost[0]), 0, len(o.cost[1]), 0]; ex[6:9] = [dado(pc), dado(b''.join(struct.pack('>HH', v[4], 0xFFFF if v[5] is None else v[5]) for v in VC)), dado(inf(o.cost[0]) + inf(o.cost[1]), 4)]
+        ob += struct.pack('>6H4I', *ex) + bytes(4)
+    cab = b'M644' + struct.pack('>HHII', len(O), len(T), po, pt); r = cab + ob + tx + gr + pa; return r + bytes(ini - len(r)) + bytes(D) + bytes(-len(D) % 16)
 
 # ------------------------------------------------------------------ TMD: o formato de modelo da biblioteca do PS1
 def tmd(d, m, p=0, forma=False):

@@ -57,6 +57,7 @@ O conversor corta sozinho a face cuja textura não cabe na memória de textura d
 |---|---|---|
 | rosto, pano, quadros de animação: os pontos mudam | `--forma` (TMD) ou `objeto(forma=True)` | `malha64_poe` com os pontos novos, depois `malha64_desenha_forma` |
 | personagem com faces que ligam dois ossos | `objeto(ossos=N)` | `malha64_desenha_ossos` com uma `MATRIX` por osso |
+| canto que mistura ossos (costura do ombro) | `osso=` com a lista de ossos e pesos | o mesmo; o processador calcula só esses pontos |
 | personagem de peças soltas | nada | `malha64_desenha`, uma chamada por peça |
 
 ```c
@@ -75,15 +76,18 @@ Processador por quadro, sem a conta da animação, que é a mesma nos dois jeito
 |---|---:|---:|
 | pano de 96 quadrados, pontos e normais novos | 35,3 ms | **1,1 ms** |
 | cabeça de 192 quadrados, pontos novos | 11,2 ms | **1,4 ms** |
-| braço de 110 quadrados, 6 ossos | 6,9 ms | **0,6 ms** |
+| braço de 160 quadrados, 6 ossos, 50 pontos de costura | 10,4 ms | **1,5 ms** |
 
-O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa processador para cada ponto; ossos não. **Quando der para escolher, use ossos.**
+O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa processador para cada ponto; ossos não, a não ser na costura. **Quando der para escolher, use ossos.**
+
+**Jogo que estica a tela:** se o jogo usa 384×480 numa tela de 320×240, diga em `pw` e `ph` da câmera. Se as matrizes dele já vêm com o y esticado, diga quanto em `ey`; sem isso a luz sai torta.
 
 ## Conferido
 
 - Contra o jeito do PS1, na mesma pose: contorno igual, com diferença só na linha da borda (anel: 236 pontos em 12 mil). Luz das faces lisas igual ou a um degrau de cor (de 32).
 - Mundo 7 vezes maior: 5 pontos de diferença no contorno, em 48 mil.
 - Um modelo de disco de PS1, de 560 faces, convertido e desenhado inteiro.
+- Dois lutadores do Tekken 3 (22 ossos, cerca de 1.100 triângulos cada), convertidos do disco e postos numa pose tirada da luta: comparados a olho com o port, pose, tamanho e luz batem. O conversor desse formato não está aqui.
 - Pano, cabeça e braço, em duas poses cada: contorno igual ao do jeito do PS1, com diferença só na linha da borda.
 
 ## O que sai diferente do PS1
@@ -98,9 +102,7 @@ O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa pro
 
 ## O que falta
 
-- Ponto dividido entre dois ossos com pesos: cada ponto segue um osso só. Quem precisa calcula os pontos e usa `malha64_poe`.
-- Face que liga três ossos com textura maior que 4 KB: o conversor avisa e para.
-- Formas e ossos foram provados com modelos inventados, ainda não com um personagem de jogo.
+- A costura ainda é cara: dois lutadores do Tekken 3, com 281 pontos de costura no total, custam 4,3 ms de processador por quadro.
 - TMD com degradê sobre textura sem luz e outros tipos raros foram escritos pela documentação e não testados todos.
 
 ---
@@ -163,6 +165,7 @@ The converter splits faces whose texture does not fit in N64 texture memory (4 K
 |---|---|---|
 | faces, cloth, animation frames: the vertices change | `--forma` (TMD) or `objeto(forma=True)` | `malha64_poe` with the new vertices, then `malha64_desenha_forma` |
 | character with faces joining two bones | `objeto(ossos=N)` | `malha64_desenha_ossos` with one `MATRIX` per bone |
+| corner blending bones (shoulder seam) | `osso=` with the list of bones and weights | the same; the CPU computes only those vertices |
 | character made of separate parts | nothing | `malha64_desenha`, one call per part |
 
 ```c
@@ -181,15 +184,18 @@ CPU per frame, leaving out the animation math, which is the same both ways ([`ex
 |---|---:|---:|
 | cloth of 96 quads, new vertices and normals | 35.3 ms | **1.1 ms** |
 | head of 192 quads, new vertices | 11.2 ms | **1.4 ms** |
-| arm of 110 quads, 6 bones | 6.9 ms | **0.6 ms** |
+| arm of 160 quads, 6 bones, 50 seam vertices | 10.4 ms | **1.5 ms** |
 
-The cloth uses a large texture, a bad case for the PS1 way. Changing vertices costs CPU time for each one; bones do not. **When you can choose, use bones.**
+The cloth uses a large texture, a bad case for the PS1 way. Changing vertices costs CPU time for each one; bones do not, except on seams. **When you can choose, use bones.**
+
+**Games that stretch the screen:** if the game uses 384×480 on a 320×240 screen, say so in the camera's `pw` and `ph`. If its matrices already stretch y, give the factor in `ey`; otherwise lighting comes out skewed.
 
 ## Checked
 
 - Against the PS1 way in the same pose: same outline, differing only along the edge line (ring: 236 pixels out of 12 thousand). Flat face lighting is equal or one color step (of 32) away.
 - World 7 times larger: 5 pixels of outline difference out of 48 thousand.
 - One model from a PS1 disc, 560 faces, converted and drawn whole.
+- Two Tekken 3 fighters (22 bones, about 1,100 triangles each), converted from the disc and put in a pose taken from a fight: compared by eye with the port, pose, size and lighting match. The converter for that format is not included.
 - Cloth, head and arm, two poses each: same outline as the PS1 way, differing only along the edge line.
 
 ## What looks different from the PS1
@@ -204,7 +210,5 @@ The cloth uses a large texture, a bad case for the PS1 way. Changing vertices co
 
 ## Missing
 
-- Vertices shared between two bones by weight: each vertex follows a single bone. If you need it, compute the vertices and use `malha64_poe`.
-- A face joining three bones with a texture larger than 4 KB: the converter stops and says so.
-- Shapes and bones were proven with made-up models, not yet with a character from a game.
+- Seams are still expensive: two Tekken 3 fighters, with 281 seam vertices in total, cost 4.3 ms of CPU time per frame.
 - TMD unlit gradients over textures and other rare kinds were written from the documentation and not all tested.

@@ -8,14 +8,16 @@
 #include "psyq_gte.h"
 #endif
 typedef struct { int16_t c[3]; uint8_t casas, tipo; uint32_t raio; uint16_t ngrupos, ntri; struct M64Grupo *g; rspq_block_t *b;       /* tipo: 0 rigido, 1 forma, 2 ossos */
-    uint16_t nv, npontos, nmeios, nnormais, nmeiosn, nossos; T3DVertPacked *v; uint16_t (*mapa)[2], (*meios)[2]; int16_t (*esfera)[4]; } M64Obj;
+    uint16_t nv, npontos, nmeios, nnormais, nmeiosn, nossos; T3DVertPacked *v; uint16_t (*mapa)[2], (*meios)[2]; int16_t (*esfera)[4]; struct M64Copia *copias; } M64Obj;
 typedef struct Malha64 { char id[4]; uint16_t nobj, ntex; M64Obj *o; struct M64Tex *t; } Malha64;
 /* uma vez, depois do rdpq_init e do display_init. matrizes: quantos objetos desenhados por quadro, no maximo */
 void malha64_init(int matrizes);
 Malha64 *malha64_abre(const char *arquivo);                 /* "rom:/casa.m64" */
 void malha64_fecha(Malha64 *m);                             /* so depois de rspq_wait() */
 /* camera do PS1: tela (w, h), centro (SetGeomOffset) e distancia (SetGeomScreen). perto e longe: do z-buffer, nas unidades do jogo */
-typedef struct { int w, h, ox, oy, dist; float perto, longe; bool suave; } M64Camera;       /* suave: filtra a textura; falso = pontos, como no PS1 */
+typedef struct { int w, h, ox, oy, dist; float perto, longe; bool suave;      /* suave: filtra a textura; falso = pontos, como no PS1 */
+    int x, y, pw, ph; float ey; } M64Camera;                /* ey: quanto o jogo ja estica o y nas matrizes por causa do formato da tela (0 = nada). Sem dizer, a luz sai torta */
+                             /* onde isso cai na tela do N64; pw = 0: no canto e do mesmo tamanho. Jogo de 384x480 em 320x240: w 384, h 480, pw 320, ph 240 */
 /* comeca a parte 3D do quadro, com a tela ja presa (rdpq_attach com z-buffer) e o z limpo */
 void malha64_comeca(const M64Camera *c);
 /* luz de todos os objetos seguintes. luz: ate 3 direcoes (linhas) no mundo; cor: SetColorMatrix; fundo: SetBackColor (0-255) */
@@ -40,7 +42,7 @@ void malha64_mistura(SVECTOR *s, const SVECTOR *a, const SVECTOR *b, int t, int 
 /* s = base + soma(dif[i] * peso[i]) / 4096: as expressoes de rosto (MIMe) */
 void malha64_mime(SVECTOR *s, const SVECTOR *base, const SVECTOR *const *dif, const long *peso, int ndif, int n);
 /* --- personagem com ossos (malha.py com ossos=N): uma matriz do osso para a camera por osso. Uma face pode ligar ossos diferentes. Usa a luz de malha64_luz.
- * Gasta uma matriz de malha64_init por osso */
+ * Costura (canto que mistura ossos): o processador calcula so esses pontos. Gasta uma matriz de malha64_init por osso, e mais uma se houver costura */
 bool malha64_desenha_ossos(const Malha64 *m, int obj, const MATRIX *ossos, const MATRIX *camera);
 void malha64_termina(void);                                 /* devolve o rdpq para o resto do desenho */
 extern struct Malha64Info { uint32_t objetos, fora, triangulos; } malha64_info;    /* do quadro atual: pedidos, descartados por estar fora da tela, triangulos mandados ao RSP */
