@@ -6,3 +6,10 @@ __pycache__/
 *.cue
 *.exe
 *.EXE
+examples/som/filesystem/
+*.wav
+*.wav64
+*.VH
+*.VB
+*.VAB
+*.vab

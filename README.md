@@ -1,12 +1,21 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
 Traduz o código MIPS de um jogo de PlayStation para assembly do processador do Nintendo 64, no computador, antes de compilar a ROM. No console não roda interpretador nem emulador de CPU: roda o código do jogo.
 
 > Este repositório tem só a ferramenta e um exemplo escrito para ela. Não há ISO, ROM nem código de jogo aqui. O que a ferramenta gera a partir do seu disco contém código do jogo: não publique.
+
+## Módulos
+
+O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo por vez:
+
+| Módulo | Estado | Para quê |
+|---|---|---|
+| [`som/`](som) | pronto (0.2.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64 e mede o resultado contra o original |
+| tradutor de MIPS (abaixo) | 0.1.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
 
 ## Por que funciona
 
@@ -107,6 +116,15 @@ O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 image
 Translates the MIPS code of a PlayStation game into Nintendo 64 CPU assembly, on your computer, before the ROM is built. No interpreter or CPU emulator runs on the console: the game's own code does.
 
 > This repository holds only the tool and an example written for it. There is no ISO, ROM or game code here. What the tool generates from your disc contains game code: do not publish it.
+
+## Modules
+
+The kit helps bring PS1 games to the N64. It grows one module at a time:
+
+| Module | Status | Purpose |
+|---|---|---|
+| [`som/`](som) | done (0.2.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays them on the N64 and measures the result against the original |
+| MIPS translator (below) | 0.1.0 | brings PS1 machine code to the N64 when there is no decompilation |
 
 ## Why it works
 
