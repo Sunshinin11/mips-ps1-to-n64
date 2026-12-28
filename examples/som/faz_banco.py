@@ -13,7 +13,7 @@ def adpcm(w, volta):
 random.seed(1); tom = [int(20000 * math.sin(2 * math.pi * k / 112) + 5000 * math.sin(6 * math.pi * k / 112)) for k in range(112)]
 ruido = [int(random.uniform(-1, 1) * 20000 * math.exp(-k / 1500)) for k in range(5600)]
 S = [adpcm(tom, True), adpcm(ruido, False)]
-def tone(vag, centro, a1, a2): return struct.pack('<12B4x2HhH8x', 0, 0, 127, 64, centro, 0, 0, 127, 0, 0, 0, 0, a1, a2, 0, vag)
+def tone(vag, centro, a1, a2): return struct.pack('<14B2x2HhH8x', 0, 0, 127, 64, centro, 0, 0, 127, 0, 0, 0, 0, 2, 2, a1, a2, 0, vag)
 H = bytearray(b'pBAV' + struct.pack('<IIIHHHHBBBBI', 7, 0, 0, 0, 1, 2, 2, 127, 64, 0, 0, 0)); H = H[:32].ljust(32, b'\0')
 prog = bytearray(16 * 128); prog[0:5] = bytes([2, 127, 0, 0, 64]); H += prog
 H += tone(1, 60, 0x80FF, 0x5FC9) + tone(2, 60, 0x80FF, 0x5FC5) + bytes(32 * 14)

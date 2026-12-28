@@ -27,6 +27,12 @@ int  som_estado(int voz);               /* 0 parada, 1 tocando, 3 soltando (como
 void som_queda(uint32_t vozes, int tempo);       /* troca o tempo de queda (0 a 31) da nota solta */
 void som_mono(bool sim);
 void som_mestre(float v);
+/* ---- para tocadores de sequencia (seq64.c) */
+const uint8_t *som_tom_dados(int banco, int prog, int tom);     /* os 32 bytes do tom no cabecalho VAB; NULL se nao existe */
+void som_ajusta(int voz, int banco, int prog, int tom, float vol, int pan, float esq, float dir);     /* volume da nota que ja toca */
+void som_dobra(int voz, float semitons);                        /* desvia o tom da nota que ja toca */
+void som_volume_programa(int banco, int prog, int vol);
+void som_eco_forca(float esq, float dir);                       /* muda a forca sem mudar o modo */
 int  som_tons(int banco, int prog, int tom, int *nota_min, int *nota_max);      /* 0 se o tom nao existe: para tocadores de sequencia */
 /* ---- eco: os modos da biblioteca do PS1, calculados no RSP. Precisa de eco64.c e rsp_eco64.S no projeto */
 enum { SOM_ECO_NADA, SOM_ECO_SALA, SOM_ECO_ESTUDIO_A, SOM_ECO_ESTUDIO_B, SOM_ECO_ESTUDIO_C, SOM_ECO_SALAO, SOM_ECO_ESPACIAL, SOM_ECO_REPETE, SOM_ECO_ATRASO, SOM_ECO_CANO };     /* = SS_REV_TYPE_* */

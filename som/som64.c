@@ -7,13 +7,14 @@
 #define FMAX 32000.0f                   /* acima disso, troca pela copia de meia taxa */
 #define FLIM 96000.0f                   /* o mais depressa que uma amostra sem copia e lida; dai em diante o tom trava */
 typedef struct { uint8_t *vh; int ps, nid; const uint8_t *ids; uint8_t vol; } Banco;
-typedef struct { int id, ch, fase, env, ac, niv; uint16_t a1, a2; float l, r; uint32_t t; bool eco; } Voz;       /* fase: 0 parada, 1 ataque, 2 queda, 3 sustenta, 4 solta */
+typedef struct { int id, ch, fase, env, ac, niv; uint16_t a1, a2; float l, r, hz; uint32_t t; bool eco; } Voz;       /* fase: 0 parada, 1 ataque, 2 queda, 3 sustenta, 4 solta */
 static SomCfg C; static bool s_on, s_mo; static uint32_t s_nk; static float s_mvol = 1;
 static uint8_t *s_tab; static const uint8_t *s_niv; static int s_nb, s_ns; static wav64_t **s_wav;
 static uint32_t s_ecof, s_ecoq;     /* vozes com eco fixado pelo jogo: quais, e com que valor */
 __attribute__((weak)) void eco64_canal(int ch, bool sim) {}      /* eco64.c */
 __attribute__((weak)) void eco64_passo(uint32_t us) {}
 __attribute__((weak)) bool som_eco(int m, float e, float d) { return false; }
+__attribute__((weak)) void som_eco_forca(float e, float d) {}
 static Banco s_bk[SOM_BANCOS]; static Voz s_v[SOM_VOZES]; static int8_t s_cv[32];
 static wav64_t *s_mus; static float s_musv;
 static inline uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
@@ -102,6 +103,20 @@ static const uint8_t *tom(int b, int prog, int tone, int *mv, int *mp) {
     *mv = pr[1]; *mp = pr[4]; return k->vh + 0x820 + pi * 512 + tone * 32;
 }
 int som_tons(int b, int prog, int t, int *lo, int *hi) { int a, c; const uint8_t *q = tom(b, prog, t, &a, &c); if (!q) return 0; *lo = q[6]; *hi = q[7]; return 1; }
+/* volume e posicao: o da nota, do tom, do programa e do banco, com as contas da libsnd */
+static void lados(const Banco *k, const uint8_t *t, int mv, int mp, float vol, int pan, float e, float d, float *l, float *r) {
+    vol = vol * k->vol * mv * t[2] / (127.0f * 127 * 127 * 127); float L = vol * e, R = vol * d; int pp[3] = { t[3], mp, pan };
+    for (int i = 0; i < 3; i++) if (pp[i] < 64) R = R * pp[i] / 63; else L = L * (127 - pp[i]) / 63;
+    if (s_mo) L = R = L > R ? L : R;
+    *l = L; *r = R;
+}
+const uint8_t *som_tom_dados(int b, int prog, int tn) { int a, c; return tom(b, prog, tn, &a, &c); }
+void som_volume_programa(int b, int prog, int v) { if (b >= 0 && b < SOM_BANCOS && s_bk[b].vh && prog >= 0 && prog < 128) s_bk[b].vh[33 + prog * 16] = v; }
+void som_ajusta(int v, int b, int prog, int tn, float vol, int pan, float e, float d) {
+    int mv, mp; const uint8_t *t; if (!s_on || v < 0 || v >= SOM_VOZES || !toca(v) || !(t = tom(b, prog, tn, &mv, &mp))) return;
+    float L, R; lados(&s_bk[b], t, mv, mp, vol, pan, e, d, &L, &R); s_v[v].l = L * L; s_v[v].r = R * R; volume(v);
+}
+void som_dobra(int v, float st) { if (!s_on || v < 0 || v >= SOM_VOZES || !toca(v)) return; float hz = s_v[v].hz * exp2f(st / 12); mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
 int som_toca_nota(int v, int b, int prog, int tn, int note, int fine, float vol, int pan) {
     int mv, mp; const uint8_t *t;
     if (!s_on || v < 0 || v >= SOM_VOZES || !(t = tom(b, prog, tn, &mv, &mp))) return -1;
@@ -112,11 +127,9 @@ int som_toca_nota(int v, int b, int prog, int tn, int note, int fine, float vol,
     float hz = 44100.0f * exp2f((st * 16 + fi) / 192.0f - 5); int nv; wav64_t *w = amostra(id, &hz, &nv);
     if (!w) return -1;
     if (hz > FLIM) hz = FLIM;
-    vol = vol * k->vol * mv * t[2] / (127.0f * 127 * 127 * 127); float L = vol, R = vol; int pp[3] = { t[3], mp, pan };
-    for (int i = 0; i < 3; i++) if (pp[i] < 64) R = R * pp[i] / 63; else L = L * (127 - pp[i]) / 63;
-    if (s_mo) L = R = L > R ? L : R;
+    float L, R; lados(k, t, mv, mp, vol, pan, 1, 1, &L, &R);
     int c = canal(v); Voz *p = &s_v[v];
-    p->id = id; p->niv = nv; p->eco = s_ecof >> v & 1 ? s_ecoq >> v & 1 : t[1] >> 2 & 1; eco64_canal(c, p->eco); p->l = L * L; p->r = R * R; p->a1 = t[16] | t[17] << 8; p->a2 = t[18] | t[19] << 8; p->env = p->ac = 0; p->fase = 1;
+    p->id = id; p->niv = nv; p->eco = s_ecof >> v & 1 ? s_ecoq >> v & 1 : t[1] >> 2 & 1; eco64_canal(c, p->eco); p->hz = hz; p->l = L * L; p->r = R * R; p->a1 = t[16] | t[17] << 8; p->a2 = t[18] | t[19] << 8; p->env = p->ac = 0; p->fase = 1;
     envelope(p, 400); w->wave.frequency = hz; volume(v); wav64_play(w, c);
     mixer_ch_set_freq(c, hz); return v;                 /* a mesma amostra no mesmo canal ficaria com o tom da vez anterior */
 }

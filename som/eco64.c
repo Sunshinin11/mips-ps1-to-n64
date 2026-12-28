@@ -24,6 +24,7 @@ bool som_eco(int modo, float e, float d) {
     if (!modo) return true;
     s_e = e; s_d = d; volatile int16_t *v = ((EcoPlano *)UncachedAddr(s_p))->vol; v[0] = (e > 1 ? 1 : e) * 32767; v[1] = (d > 1 ? 1 : d) * 32767; return true;
 }
+void som_eco_forca(float e, float d) { if (s_modo) som_eco(s_modo, e, d); }
 /* o eco segue tocando depois da ultima voz; quatro segundos bastam para o modo mais longo */
 void eco64_passo(uint32_t us) {
     if (!s_modo) return;

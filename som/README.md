@@ -81,9 +81,27 @@ som_enche();                                    // nas esperas e no meio de quad
 
 O SDK foi testado na branch `preview` da libdragon, commit `39d0d609`. O script não depende do nome do SDK. [`examples/som`](../examples/som) é uma ROM completa com um banco feito do zero.
 
+## Música em sequência (SEQ e SEP)
+
+Muitos jogos de PS1 guardam a trilha como notas, não como gravação. `seq64.c` lê o arquivo como está no disco e toca pelo `som64`:
+
+```c
+int m = seq_abre(dados, 0);               // = SsSeqOpen(dados, banco)
+seq_toca(m, 0);                           // 0 = para sempre
+seq_vozes(0x00FFFF);                      // opcional: deixa as vozes 16 a 23 livres para os efeitos
+seq_passo(1); som_passo(1);               // uma vez por quadro
+```
+
+Para usar os nomes do PS1 (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), compile `psyq_som.c` com `-DCOM_SEQ`.
+
+- **Conferido:** 23 sequências de dois jogos (79 mil notas) contra um leitor independente: nenhuma nota diferente, e o tempo nunca passou de 1,4 quadro de atraso. No N64 (ares-64), repetição, dobra de tom e partes de SEP foram medidas no som gravado do [exemplo](../examples/sequencia).
+- **Custo:** 0,1% do processador no exemplo, que tem poucas notas.
+- **Ainda não comparado** com a gravação do jogo original.
+- **Não faz:** portamento, vibrato, mudança do banco pela música (dados NRPN) nem `SsSeqSetNext`.
+
 ## O que não faz (ainda)
 
-Ruído do chip, modulação entre vozes (nenhum dos quatro jogos medidos usa) e sequências (SEQ/SEP). Música e fala em XA ficam em [`dados/`](../dados). As amostras convertidas são do jogo: não publique.
+Ruído do chip e modulação entre vozes (nenhum dos quatro jogos medidos usa). Música e fala em XA ficam em [`dados/`](../dados). As amostras convertidas são do jogo: não publique.
 
 ---
 
@@ -132,6 +150,24 @@ For games with their own sound driver (Square's AKAO and others) that upload sam
 
 Run `som/sdk/aplica.sh SDK_SOURCE SDK_INSTALL` once, convert the banks with `python3 som/vab.py filesystem/s banks_folder/`, then call `som_init`, `som_banco_abre`, `som_toca`, `som_solta`, `som_passo` (once per frame) and `som_enche` (while waiting), as in the C snippet above. Tested with the libdragon `preview` branch, commit `39d0d609`; the script does not depend on the SDK name. [`examples/som`](../examples/som) is a complete ROM with a bank made from scratch.
 
+## Sequenced music (SEQ and SEP)
+
+Many PS1 games store their soundtrack as notes, not as a recording. `seq64.c` reads the file as it is on the disc and plays it through `som64`:
+
+```c
+int m = seq_abre(data, 0);                // = SsSeqOpen(data, bank)
+seq_toca(m, 0);                           // 0 = forever
+seq_vozes(0x00FFFF);                      // optional: keeps voices 16 to 23 free for sound effects
+seq_passo(1); som_passo(1);               // once per frame
+```
+
+To use the PS1 names (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), build `psyq_som.c` with `-DCOM_SEQ`.
+
+- **Checked:** 23 sequences from two games (79 thousand notes) against an independent reader: no note differs, and timing is never more than 1.4 frames late. On the N64 (ares-64), looping, pitch bend and SEP parts were measured in the recorded sound of the [example](../examples/sequencia).
+- **Cost:** 0.1% of the CPU in the example, which has few notes.
+- **Not yet compared** with a recording of the original game.
+- **Not supported:** portamento, vibrato, bank changes made by the music (NRPN data) and `SsSeqSetNext`.
+
 ## What it does not do (yet)
 
-Chip noise, voice modulation (none of the four games measured uses them) and sequences (SEQ/SEP). XA music and speech live in [`dados/`](../dados). Converted samples belong to the game: do not publish them.
+Chip noise and voice modulation (none of the four games measured uses them). XA music and speech live in [`dados/`](../dados). Converted samples belong to the game: do not publish them.

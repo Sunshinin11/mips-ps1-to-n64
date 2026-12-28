@@ -1,5 +1,5 @@
 /* psyq_som: os nomes de som que o jogo de PS1 chama (libsnd e libspu) por cima do som64. Compile so o que o jogo usa: -DSEM_SND ou -DSEM_SPU.
- * Sequencias (SsSeq*, SsSep*), ruido, modulacao entre vozes e a volta em endereco trocado (loop_addr) nao existem aqui. */
+ * Sequencias (SsSeq*, SsSep*): -DCOM_SEQ e seq64.c no projeto. Ruido, modulacao entre vozes e a volta em endereco trocado (loop_addr) nao existem aqui. */
 #include <libdragon.h>
 #include <string.h>
 #include "som64.h"
@@ -27,6 +27,37 @@ int  SsUtGetReverbType(void) { return s_modo; }
 void SsUtSetReverbDepth(int l, int r) { s_el = l / 127.0f; s_er = r / 127.0f; if (s_eco) eco(); }
 void SsUtReverbOn(void) { s_eco = true; eco(); }
 void SsUtReverbOff(void) { s_eco = false; eco(); }
+#endif
+#ifdef COM_SEQ
+/* SS_PLAY = 1, SS_PAUSE = 0; vezes 0 = SSPLAY_INFINITY. Num SEP, cada parte e uma sequencia do seq64 */
+#include "seq64.h"
+#define SEP_PARTES 16
+static int8_t s_sep[SEQ_MAX][SEP_PARTES]; static uint8_t s_np[SEQ_MAX]; static void (*s_mc)(int16_t, int16_t, int16_t);
+static void marca(int s, int v) { if (!s_mc) return; for (int i = 0; i < SEQ_MAX; i++) for (int k = 0; k < s_np[i]; k++) if (s_sep[i][k] == s) { s_mc(i, k, v); return; } s_mc(s, 0, v); }
+void SsInit(void) {} void SsSetTableSize(char *t, int a, int b) {} void SsSetTickMode(int m) {} void SsStart(void) {} void SsStart2(void) {} void SsEnd(void) {} void SsQuit(void) {}
+void SsSeqCalledTbyT(void) { seq_passo(1); }                 /* o jogo chama 60 vezes por segundo; em outro ritmo, chame seq_passo direto */
+int16_t SsSeqOpen(const uint32_t *d, int vab) { return seq_abre(d, vab); }
+void SsSeqClose(int s) { seq_fecha(s); }
+void SsSeqPlay(int s, int modo, int n) { seq_toca(s, n); if (!modo) seq_pausa(s, true); }
+void SsSeqStop(int s) { seq_para(s); }
+void SsSeqPause(int s) { seq_pausa(s, true); }
+void SsSeqReplay(int s) { seq_pausa(s, false); }
+void SsSeqSetVol(int s, int l, int r) { seq_volume(s, l, r); }
+void SsSeqSetNext(int a, int b) { debugf("som64: SsSeqSetNext nao existe\n"); }
+void SsSeqSetCrescendo(int s, int v, int t) { seq_desliza(s, v, t / 60.0f); }
+void SsSeqSetDecrescendo(int s, int v, int t) { seq_desliza(s, v, t / 60.0f); }
+int16_t SsIsEos(int s, int parte) { return seq_tocando(s_np[s & 15] ? s_sep[s & 15][parte & 15] : s); }
+void SsSetMarkCallback(int s, int p, void (*f)(int16_t, int16_t, int16_t)) { s_mc = f; seq_marca(marca); }
+int16_t SsSepOpen(const uint32_t *d, int vab, int n) { for (int i = 0; i < SEQ_MAX; i++) if (!s_np[i]) { if (n > SEP_PARTES) n = SEP_PARTES; for (int k = 0; k < n; k++) if ((s_sep[i][k] = seq_abre_sep(d, vab, k)) < 0) { while (k--) seq_fecha(s_sep[i][k]); return -1; } s_np[i] = n; return i; } return -1; }
+#define PARTE(s, p) ((s) >= 0 && (s) < SEQ_MAX && (p) >= 0 && (p) < s_np[s] ? s_sep[s][p] : -1)
+void SsSepClose(int s) { if (s < 0 || s >= SEQ_MAX) return; for (int k = 0; k < s_np[s]; k++) seq_fecha(s_sep[s][k]); s_np[s] = 0; }
+void SsSepPlay(int s, int p, int modo, int n) { SsSeqPlay(PARTE(s, p), modo, n); }
+void SsSepStop(int s, int p) { seq_para(PARTE(s, p)); }
+void SsSepPause(int s, int p) { seq_pausa(PARTE(s, p), true); }
+void SsSepReplay(int s, int p) { seq_pausa(PARTE(s, p), false); }
+void SsSepSetVol(int s, int p, int l, int r) { seq_volume(PARTE(s, p), l, r); }
+void SsSepSetCrescendo(int s, int p, int v, int t) { seq_desliza(PARTE(s, p), v, t / 60.0f); }
+void SsSepSetDecrescendo(int s, int p, int v, int t) { seq_desliza(PARTE(s, p), v, t / 60.0f); }
 #endif
 #ifndef SEM_SPU
 typedef struct { int16_t left, right; } SpuVolume;

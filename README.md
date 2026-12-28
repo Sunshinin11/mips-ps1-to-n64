@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.10.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.11.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -14,7 +14,7 @@ O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo p
 
 | Módulo | Estado | Para quê |
 |---|---|---|
-| [`som/`](som) | pronto (0.5.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64, com o eco original, e mede o resultado contra o original |
+| [`som/`](som) | pronto (0.11.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64 efeitos e música em sequência (SEQ/SEP), com o eco original, e mede o resultado contra o original |
 | [`sistema/`](sistema) | pronto (0.3.0) | disco dentro da ROM, controle e save no memory card, também para projetos já decompilados |
 | [`dados/`](dados) | pronto (0.4.0) | conversores: textura, paleta, música, fala e vídeo |
 | [`gte/`](gte) | pronto (0.6.0) | a matemática 3D do PS1 com os mesmos números: funções da libgte e macros `gte_*` para projetos decompilados, e instruções do GTE no tradutor |
@@ -131,7 +131,7 @@ The kit helps bring PS1 games to the N64. It grows one module at a time:
 
 | Module | Status | Purpose |
 |---|---|---|
-| [`som/`](som) | done (0.5.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays them on the N64 with the original reverb, and measures the result against the original |
+| [`som/`](som) | done (0.11.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays effects and sequenced music (SEQ/SEP) on the N64 with the original reverb, and measures the result against the original |
 | [`sistema/`](sistema) | done (0.3.0) | disc inside the ROM, controller and memory card saves, also for already decompiled projects |
 | [`dados/`](dados) | done (0.4.0) | converters: textures, palettes, music, speech and video |
 | [`gte/`](gte) | done (0.6.0) | the PS1's 3D math with the same numbers: libgte functions and `gte_*` macros for decompiled projects, and GTE instructions in the translator |

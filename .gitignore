@@ -26,3 +26,7 @@ examples/malha/filesystem/
 *.tmd
 *.TMD
 examples/forma/filesystem/
+examples/sequencia/filesystem/
+examples/sequencia/rsp_eco64.S
+*.seq
+*.sep
