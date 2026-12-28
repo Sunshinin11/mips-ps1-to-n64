@@ -21,3 +21,7 @@ examples/dados/filesystem/
 *.tim
 *.h264
 examples/som/rsp_eco64.S
+examples/malha/filesystem/
+*.m64
+*.tmd
+*.TMD

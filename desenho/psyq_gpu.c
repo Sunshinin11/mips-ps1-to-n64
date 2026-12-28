@@ -53,6 +53,7 @@ void SetDrawTPage(DR_TPAGE *p, int dfe, int dtd, int tp) { TAM(p, 1); p->code[0]
 void SetDrawStp(DR_STP *p, int pbw) { TAM(p, 1); p->code[0] = 0xE6000000 | !!pbw; }
 void SetDrawMove(DR_MOVE *p, RECT *r, int x, int y) { TAM(p, 4); p->code[0] = 0x80000000; p->code[1] = (u_long)r->y << 16 | (r->x & 0xFFFF); p->code[2] = (u_long)y << 16 | (x & 0xFFFF); p->code[3] = (u_long)r->h << 16 | (r->w & 0xFFFF); }
 void SetDrawLoad(DR_LOAD *p, RECT *r) { TAM(p, 3 + (r->w * r->h + 1) / 2); p->code[0] = 0xA0000000; p->code[1] = (u_long)r->y << 16 | (r->x & 0xFFFF); p->code[2] = (u_long)r->h << 16 | (r->w & 0xFFFF); }
+void SetDrawNativo(DR_NATIVO *p, void (*f)(void *), void *arg) { TAM(p, 3); p->code[0] = 0xB0000000; p->code[1] = (u_long)f; p->code[2] = (u_long)arg; }
 void AddPrim(void *ot, void *p) { addPrim(ot, p); }
 void AddPrims(void *ot, void *a, void *b) { addPrims(ot, a, b); }
 void CatPrim(void *a, void *b) { catPrim(a, b); }

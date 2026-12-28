@@ -6,6 +6,7 @@
 #define TELA64_H
 #include <stdbool.h>
 #include <stdint.h>
+#include <surface.h>
 typedef struct { int16_t x, y, w, h; } Ret;
 /* onde desenhar: deslocamento, recorte e, se limpa, a cor de fundo. Coordenadas da memoria de video */
 typedef struct { Ret clip, janela; int16_t ox, oy; uint16_t pagina; bool limpa; uint8_t r, g, b; } Ambiente;
@@ -18,6 +19,8 @@ void tela64_vsync(void);                                    /* chamar a cada VSy
 void tela64_apaga(bool sim);                                /* SetDispMask(0) */
 void tela64_conserva(bool sim);                             /* quadro que nao limpa o fundo comeca com a imagem anterior daquela area, como no PS1 (padrao: sim) */
 void tela64_espera(void);                                   /* DrawSync */
+/* desenho nativo no meio da lista: um pacote DR_NATIVO (psyq_gpu.h) chama uma funcao na vez dele, com a tela presa no rdpq. z: z-buffer da libdragon, ou NULL */
+void tela64_z(surface_t *(*z)(void));                       /* por exemplo tela64_z(display_get_zbuf) */
 /* memoria de video */
 void tela64_carrega(const Ret *r, const void *dados, TmModo m);
 void tela64_guarda(const Ret *r, void *dados, TmModo m);

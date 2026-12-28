@@ -707,6 +707,12 @@ static COLD void soma_cor(int abr, int raw, int luz, int r, int g, int b) {
 typedef struct { int semi, pal; } Passo;
 /* prepara a passada k de um desenho com textura. false = nao ha mais passadas. luz: cor por canto */
 static int s_soma;
+/* sai da lista propria, deixa o codigo nativo desenhar com o rdpq e volta sem confiar em nada do que estava no RDP */
+static surface_t *(*s_z)(void); void tela64_z(surface_t *(*z)(void)) { s_z = z; }
+static COLD void nativo(void (*f)(void *), void *arg) {
+    if (s_fora || s_alvo) return;
+    room(); list_submit(); f(arg); rdp_state_begin(); for (int i = 0; i < 16; i++) s_tlut[i].mem = NULL; s_tlut256 = NULL;
+}
 static bool passo_(int k, int tp, uint16_t clut, int semi, int raw, int luz, int r, int g, int b, int *pal);
 /* s_tomluz: tom comum aos cantos de um poligono com luz (ver poli) */
 static uint32_t s_tomluz;
@@ -921,6 +927,7 @@ static COLD void estados(const uint32_t *w, int len) {
             Ret r = { (int16_t)w[i + 1], w[i + 1] >> 16, (int16_t)w[i + 3], w[i + 3] >> 16 }; tela64_move(&r, (int16_t)w[i + 2], w[i + 2] >> 16); i += 3;
         } else if (w[i] >> 24 == 0xA0 && i + 2 < len) {          /* DR_LOAD */
             Ret r = { (int16_t)w[i + 1], w[i + 1] >> 16, (int16_t)w[i + 2], w[i + 2] >> 16 }; tela64_carrega(&r, &w[i + 3], TM_DISCO); return;
+        } else if (w[i] >> 24 == 0xB0 && i + 2 < len) { nativo((void (*)(void *))w[i + 1], (void *)w[i + 2]); i += 2; room();      /* DR_NATIVO */
         } else estado(w[i]);
     }
 }
@@ -1078,7 +1085,7 @@ static COLD void quadro_abre(int ar) {
     if (s_sync[s_fi]) while (!rspq_syncpoint_check(s_sync[s_fi])) ocioso();
     s_us = 0; s_aberto = true; s_da = ar; for (int i = 0; i < 2; i++) if (s_area[i].fb == s_fb) s_area[i].fb = NULL;
     s_arena_pos = 0; s_frame++; tela64_info.pacotes = 0; s_w = s_wstart = (uint32_t *)s_list[s_fi]; s_wend = (uint32_t *)(s_list[s_fi] + LIST_SIZE - 1024); s_wready = (uint8_t *)s_w; list_reserve(512);
-    rdpq_attach(s_fb, NULL);
+    rdpq_attach(s_fb, s_z ? s_z() : NULL);
     const Ret *c = &s_amb.clip; bool cobre = s_ambnovo && s_amb.limpa && c->x <= q->x && c->y <= q->y && c->x + c->w >= q->x + q->w && c->y + c->h >= q->y + q->h;
     bool guarda = s_conserva && !cobre && q->fb; if (guarda) { rdpq_set_mode_copy(false); rdpq_tex_blit(q->fb, 0, 0, NULL); }
     s_alvo = false; s_bx = q->x; s_by = q->y; s_orx = q->x; s_ory = q->y; s_ofx = s_ofy = 0; s_tpage = 0; s_fora = false; s_jan = 0; s_jw = s_jh = 8; s_ju = s_jv = 0; s_soma = 0; s_soma_px = 0; s_cx0 = q->x; s_cy0 = q->y;

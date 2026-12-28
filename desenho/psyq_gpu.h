@@ -31,6 +31,7 @@ typedef struct { u_long tag; u_char r0, g0, b0, code; short x0, y0; u_char u0, v
 typedef struct { u_long tag; u_char r0, g0, b0, code; short x0, y0, w, h; } ALINHA TILE;
 typedef struct { u_long tag; u_char r0, g0, b0, code; short x0, y0; } ALINHA TILE_16, TILE_8, TILE_1;
 typedef struct { u_long tag, code[2]; } DR_MODE; typedef struct { u_long tag, code[2]; } DR_TWIN, DR_AREA; typedef struct { u_long tag, code[1]; } DR_OFFSET, DR_TPAGE, DR_STP; typedef struct { u_long tag, code[15]; } DR_ENV; typedef struct { u_long tag, code[5]; } DR_MOVE; typedef struct { u_long tag, code[3], p[13]; } DR_LOAD;
+typedef struct { u_long tag, code[3]; } DR_NATIVO;        /* nao existe no PS1: chama f(arg) nesta posicao da lista, para desenhar direto com rdpq ou Tiny3D */
 
 #define setlen(p, n) (*(GPU_TAG *)(p) = (*(GPU_TAG *)(p) & 0xFFFFFF) | (u_long)(n) << 24)
 #define getlen(p) ((u_char)(*(GPU_TAG *)(p) >> 24))
@@ -93,7 +94,7 @@ int LoadImage(RECT *r, u_long *p), StoreImage(RECT *r, u_long *p), MoveImage(REC
 u_short GetTPage(int tp, int abr, int x, int y), GetClut(int x, int y), LoadTPage(u_long *p, int tp, int abr, int x, int y, int w, int h), LoadClut(u_long *p, int x, int y), LoadClut2(u_long *p, int x, int y);
 u_long *ClearOTag(u_long *ot, int n), *ClearOTagR(u_long *ot, int n); void DrawOTag(u_long *p), DrawOTagEnv(u_long *p, DRAWENV *e), DrawPrim(void *p);
 DRAWENV *PutDrawEnv(DRAWENV *e), *SetDefDrawEnv(DRAWENV *e, int x, int y, int w, int h), *GetDrawEnv(DRAWENV *e); DISPENV *PutDispEnv(DISPENV *e), *SetDefDispEnv(DISPENV *e, int x, int y, int w, int h), *GetDispEnv(DISPENV *e);
-void SetDrawEnv(DR_ENV *p, DRAWENV *e), SetDrawMode(DR_MODE *p, int dfe, int dtd, int tp, RECT *tw), SetTexWindow(DR_TWIN *p, RECT *tw), SetDrawArea(DR_AREA *p, RECT *r), SetDrawOffset(DR_OFFSET *p, u_short *ofs), SetDrawTPage(DR_TPAGE *p, int dfe, int dtd, int tp), SetDrawStp(DR_STP *p, int pbw), SetDrawMove(DR_MOVE *p, RECT *r, int x, int y), SetDrawLoad(DR_LOAD *p, RECT *r);
+void SetDrawEnv(DR_ENV *p, DRAWENV *e), SetDrawMode(DR_MODE *p, int dfe, int dtd, int tp, RECT *tw), SetTexWindow(DR_TWIN *p, RECT *tw), SetDrawArea(DR_AREA *p, RECT *r), SetDrawOffset(DR_OFFSET *p, u_short *ofs), SetDrawTPage(DR_TPAGE *p, int dfe, int dtd, int tp), SetDrawStp(DR_STP *p, int pbw), SetDrawMove(DR_MOVE *p, RECT *r, int x, int y), SetDrawLoad(DR_LOAD *p, RECT *r), SetDrawNativo(DR_NATIVO *p, void (*f)(void *), void *arg);
 #define setDrawTPage(p, dfe, dtd, tp) SetDrawTPage(p, dfe, dtd, tp)
 #define setDrawMode(p, dfe, dtd, tp, tw) SetDrawMode(p, dfe, dtd, tp, tw)
 void AddPrim(void *ot, void *p), AddPrims(void *ot, void *a, void *b), CatPrim(void *a, void *b), TermPrim(void *p), *NextPrim(void *p), SetSemiTrans(void *p, int a), SetShadeTex(void *p, int a); int MargePrim(void *a, void *b), IsEndPrim(void *p);

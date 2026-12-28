@@ -6,7 +6,7 @@ Faz um jogo de PS1 já decompilado aparecer na tela do N64 sem reescrever o dese
 
 > **Isto é uma camada do PS1, e é opcional.** A lista de primitivas e a memória de vídeo de 1024×512 são do PS1, e o processador do N64 as lê enquanto o jogo roda. Não é uma GPU imitada ponto a ponto, mas também não é desenho nativo. Um port que usa este módulo deve dizer isso. O caminho nativo é trocar, parte por parte, por desenho feito para o N64.
 
-Boa para o jogo aparecer cedo e para o que é 2D. **Malha 3D pesada não deve ficar aqui:** o custo por triângulo é do processador.
+Boa para o jogo aparecer cedo e para o que é 2D. **Malha 3D pesada não deve ficar aqui:** o custo por triângulo é do processador. Ela vai para [`malha/`](../malha), chamada do meio da lista por um pacote `DR_NATIVO`.
 
 ## Conferido
 
@@ -88,7 +88,7 @@ Gets an already decompiled PS1 game on the N64 screen without rewriting its draw
 
 > **This is a PS1 layer, and it is optional.** The primitive list and the 1024×512 video memory belong to the PS1, and the N64 CPU reads them while the game runs. It is not a GPU imitated pixel by pixel, but it is not native drawing either. A port that uses this module should say so. The native path is to replace it, piece by piece, with drawing made for the N64.
 
-Good for getting the game on screen early and for 2D. **Heavy 3D meshes should not stay here:** the cost per triangle falls on the CPU.
+Good for getting the game on screen early and for 2D. **Heavy 3D meshes should not stay here:** the cost per triangle falls on the CPU. They go to [`malha/`](../malha), called from the middle of the list by a `DR_NATIVO` packet.
 
 ## Checked
 
