@@ -1,0 +1,14 @@
+build/
+filesystem/
+*.z64
+*.bin
+*.cue
+*.iso
+*.img
+*.exe
+*.pak
+SLUS*
+SLES*
+SCUS*
+SCES*
+SLPS*
