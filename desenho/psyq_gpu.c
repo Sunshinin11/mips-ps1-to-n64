@@ -1,6 +1,9 @@
 /* libgpu do PS1 sobre tela64. Ver psyq_gpu.h */
 #include <libdragon.h>
 #include <string.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#define PSYQ_GPU_C
 #include "psyq_gpu.h"
 #include "tela64.h"
 #define FRACA __attribute__((weak))
@@ -91,4 +94,34 @@ FRACA int VSync(int m) {
     vi(); if (m < 0) return s_vb; if (m == 1) return 0; tela64_vsync(); uint32_t alvo = m > 1 ? s_ult + m : s_vb + 1, antes = s_ult;
     while ((int32_t)(s_vb - alvo) < 0) if (tela64_ocioso) tela64_ocioso();
     s_ult = s_vb; if (s_vcb) for (uint32_t i = antes; i != s_ult && i < antes + 4; i++) s_vcb(); return 0;
+}
+
+/* ---- FntPrint: o texto de depuracao, com a fonte embutida do SDK. A posicao na memoria de video (FntLoad) nao importa aqui */
+#define FNT_N 8
+#define FNT_T 1024
+static struct { short x, y, w, h; bool fundo; int max, n; char *t; } s_fnt[FNT_N]; static int s_fntn, s_fnta;
+static void fnt_poe(void *a) {
+    typeof(s_fnt[0]) *f = a; static bool foi; if (!foi) { foi = true; rdpq_text_register_font(250, rdpq_font_load_builtin(FONT_BUILTIN_DEBUG_MONO)); }
+    if (f->fundo) { rdpq_set_mode_fill(RGBA32(0, 0, 0, 255)); rdpq_fill_rectangle(f->x, f->y, f->x + f->w, f->y + f->h); }
+    if (f->n) rdpq_text_printn(&(rdpq_textparms_t){ .width = f->w, .height = f->h, .wrap = WRAP_CHAR }, 250, f->x, f->y + 8, f->t, f->n);
+}
+void FntLoad(int tx, int ty) { for (int i = 0; i < s_fntn; i++) { free(s_fnt[i].t); s_fnt[i].t = NULL; } s_fntn = s_fnta = 0; }
+int FntOpen(int x, int y, int w, int h, int isbg, int n) {
+    if (s_fntn == FNT_N) return -1;
+    typeof(s_fnt[0]) *f = &s_fnt[s_fntn]; if (n < 1 || n > FNT_T) n = FNT_T;
+    *f = (typeof(s_fnt[0])){ x, y, w, h, isbg != 0, n, 0, malloc(n + 1) }; return s_fntn++;
+}
+int SetDumpFnt(int id) { if (id >= 0 && id < s_fntn) s_fnta = id; return s_fnta; }
+/* FntPrint("...") escreve na janela atual; FntPrint(id, "...") na janela id, como no PS1. "~c888" (cor) e ignorado */
+int FntPrint(const char *m, ...) {
+    va_list v; va_start(v, m); int id = s_fnta; if ((uintptr_t)m < FNT_N) { id = (int)(uintptr_t)m; m = va_arg(v, const char *); } if (id >= s_fntn) { va_end(v); return -1; }
+    char b[256]; int n = vsnprintf(b, sizeof b, m, v); va_end(v); if (n > (int)sizeof b - 1) n = sizeof b - 1;
+    typeof(s_fnt[0]) *f = &s_fnt[id];
+    for (int i = 0; i < n && f->n < f->max; i++) { if (b[i] == '~' && b[i + 1] == 'c') { i += 4; continue; } f->t[f->n++] = b[i] == '^' || b[i] == '$' ? ' ' : b[i]; }        /* ^ e $ sao comandos no texto do SDK */
+    return f->n;
+}
+u_long *FntFlush(int id) {
+    if (id < 0) id = s_fnta;
+    if (id >= s_fntn) return NULL;
+    static DR_NATIVO p; SetDrawNativo(&p, fnt_poe, &s_fnt[id]); termPrim(&p); DrawPrim(&p); DrawSync(0); s_fnt[id].n = 0; return (u_long *)&p;
 }

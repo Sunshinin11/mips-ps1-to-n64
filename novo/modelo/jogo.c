@@ -12,7 +12,7 @@ static SVECTOR v[8] = { { -100, -100, -100 }, { 100, -100, -100 }, { -100, 100, 
 static const int f[6][4] = { { 0, 1, 2, 3 }, { 5, 4, 7, 6 }, { 4, 0, 6, 2 }, { 1, 5, 3, 7 }, { 4, 5, 0, 1 }, { 2, 3, 6, 7 } };
 int jogo_main(void) {
     int b = 0, i, x = 160, y = 200; SVECTOR ang = { 0, 0, 0 }; VECTOR t = { 0, 0, 600 }; MATRIX m; long p, fl, z;
-    ResetGraph(0); InitGeom(); SetGeomOffset(160, 110); SetGeomScreen(320); PadInitDirect(pad[0], pad[1]); PadStartCom();
+    ResetGraph(0); InitGeom(); SetGeomOffset(160, 110); SetGeomScreen(320); FntLoad(960, 256); FntOpen(16, 16, 288, 32, 0, 128); PadInitDirect(pad[0], pad[1]); PadStartCom();
     for (i = 0; i < 2; i++) { SetDefDrawEnv(&q[i].draw, 0, i * 240, 320, 240); SetDefDispEnv(&q[i].disp, 0, (1 - i) * 240, 320, 240); q[i].draw.isbg = 1; setRGB0(&q[i].draw, 20, 30, 60); }
     SetDispMask(1);
     for (;;) {
@@ -26,6 +26,7 @@ int jogo_main(void) {
             setRGB0(g, 255, i * 40, 60); setRGB1(g, 200, i * 40, 120); setRGB2(g, 120, 60, i * 40); setRGB3(g, 60, 120, 255); addPrim(&d->ot[z & (OT - 1)], g);
         }
         setTile(&d->cursor); setXY0(&d->cursor, x, y); setWH(&d->cursor, 8, 8); setRGB0(&d->cursor, bt & PADRdown ? 255 : 90, 220, 90); addPrim(&d->ot[0], &d->cursor);
-        DrawSync(0); VSync(0); PutDispEnv(&d->disp); PutDrawEnv(&d->draw); DrawOTag(&d->ot[OT - 1]); b ^= 1;
+        FntPrint("CONTROLE %04X\nANGULO %d %d", bt, ang.vx & 4095, ang.vy & 4095);
+        DrawSync(0); VSync(0); PutDispEnv(&d->disp); PutDrawEnv(&d->draw); DrawOTag(&d->ot[OT - 1]); FntFlush(-1); b ^= 1;
     }
 }

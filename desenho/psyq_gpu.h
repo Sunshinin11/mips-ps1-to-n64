@@ -102,6 +102,11 @@ void SetPolyF3(POLY_F3 *p), SetPolyF4(POLY_F4 *p), SetPolyFT3(POLY_FT3 *p), SetP
 /* LoadImage le os dados como vieram do disco. Quando o proprio jogo calcula a imagem ou a paleta em memoria (vetor de u_short), use LoadImage16, ou diga aqui
  * como cada endereco esta: devolva 0 = do disco, 1 = u_short calculado, 2 = u_short dentro de palavras de 32 bits */
 int LoadImage16(RECT *r, u_short *p), StoreImage16(RECT *r, u_short *p); extern int (*psyq_gpu_modo)(const void *p);
+/* texto de depuracao. O primeiro argumento de FntPrint pode ser a janela, como no PS1 */
+void FntLoad(int tx, int ty); int FntOpen(int x, int y, int w, int h, int isbg, int n), SetDumpFnt(int id); u_long *FntFlush(int id);
+#ifndef PSYQ_GPU_C
+int FntPrint();                          /* sem argumentos declarados, como na libgpu: FntPrint("x %d", x) ou FntPrint(janela, "x %d", x) */
+#endif
 /* relogio (se o projeto nao tiver as suas) */
 int VSync(int m); int VSyncCallback(void (*f)(void));
 #undef ALINHA

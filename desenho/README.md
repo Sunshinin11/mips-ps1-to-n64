@@ -67,7 +67,7 @@ PutDispEnv(&disp); PutDrawEnv(&draw); DrawOTag(&ot[255]);
 - **Polígono com luz por canto acima de 192** e textura clara: o ponto pode ficar até um quarto mais escuro que no PS1.
 - **Transparência que soma ou subtrai** é exata até 90 mil pontos por quadro. Depois, usa uma mistura aproximada, mais leve.
 - **Textura de 16 bits** com cor acima de 128 não clareia.
-- `SetDrawStp` (máscara), cor de 24 bits, ruído de cor (dither) e `FntPrint` não existem. O jogo entrelaçado de 480 linhas foi previsto, mas não testado.
+- `SetDrawStp` (máscara), cor de 24 bits e ruído de cor (dither) não existem. `FntPrint` usa a fonte do SDK, sem as cores (`~c`). O jogo entrelaçado de 480 linhas foi previsto, mas não testado.
 - Só para projeto decompilado. Código traduzido pelo `ps1aot.py` guarda os pacotes em outra ordem.
 
 ## Arquivos
@@ -149,7 +149,7 @@ PutDispEnv(&disp); PutDrawEnv(&draw); DrawOTag(&ot[255]);
 - **Polygons lit per corner above 192** with a bright texture: a pixel may come out up to a quarter darker than on the PS1.
 - **Transparency that adds or subtracts** is exact up to 90 thousand pixels per frame. After that it uses a lighter, approximate blend.
 - **16-bit textures** with a color above 128 are not brightened.
-- `SetDrawStp` (mask), 24-bit color, dithering and `FntPrint` do not exist. 480-line interlaced games are provided for but untested.
+- `SetDrawStp` (mask), 24-bit color and dithering do not exist. `FntPrint` uses the SDK font, without colors (`~c`). 480-line interlaced games are provided for but untested.
 - Decompiled projects only. Code translated by `ps1aot.py` stores packets in a different order.
 
 ## Files
