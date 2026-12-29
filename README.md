@@ -1,120 +1,83 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.14.1-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.14.2-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
-Traduz o código MIPS de um jogo de PlayStation para assembly do processador do Nintendo 64, no computador, antes de compilar a ROM. No console não roda interpretador nem emulador de CPU: roda o código do jogo.
+Kit para levar jogos de PlayStation para o Nintendo 64. Foi feito para projetos **já decompilados**: o código do jogo continua chamando as funções do PS1 pelos mesmos nomes, e o kit faz cada uma no N64. Para jogo sem decompilação, há um [tradutor de código de máquina](TRADUTOR.md).
 
-> Este repositório tem só a ferramenta e um exemplo escrito para ela. Não há ISO, ROM nem código de jogo aqui. O que a ferramenta gera a partir do seu disco contém código do jogo: não publique.
+> Não há ISO, ROM nem dado de jogo aqui, só ferramentas e exemplos inventados. O que os conversores geram a partir do seu disco pertence ao jogo: não publique.
+
+## Começar
+
+Você precisa de Python 3 e da [libdragon](https://github.com/DragonMinded/libdragon), branch `preview` (testado com o commit `39d0d609`; ela está mudando de nome para Reality Dev Kit). O módulo `malha` pede também o [Tiny3D](https://github.com/HailToDodongo/tiny3d) compilado.
+
+```sh
+python3 novo/novo.py ../meu-port --nome "Meu Port"
+cd ../meu-port
+make N64_INST=/caminho/da/libdragon
+```
+
+A ROM já roda, com um cubo 3D e o controle funcionando. Daí é trocar o exemplo pelo código do seu jogo. O passo a passo está em [`novo/`](novo).
 
 ## Módulos
 
-O kit ajuda a levar jogos de PS1 para o N64. É montado aos poucos, um módulo por vez:
+Cada um funciona sozinho e tem o próprio manual.
 
-| Módulo | Estado | Para quê |
-|---|---|---|
-| [`novo/`](novo) | pronto (0.12.0) | **comece por aqui:** cria a pasta de um port com os módulos ligados, e os cabeçalhos com os nomes do PS1 |
-| [`som/`](som) | pronto (0.14.0) | som sem chiado para projetos **já decompilados**: converte os bancos do PS1, toca no N64 efeitos e música em sequência (SEQ/SEP), com o eco original, e mede o resultado contra o original |
-| [`sistema/`](sistema) | pronto (0.3.0) | disco dentro da ROM, controle e save no memory card, também para projetos já decompilados |
-| [`dados/`](dados) | pronto (0.4.0) | conversores: textura, paleta, música, fala e vídeo |
-| [`gte/`](gte) | pronto (0.6.0) | a matemática 3D do PS1 com os mesmos números: funções da libgte e macros `gte_*` para projetos decompilados, e instruções do GTE no tradutor |
-| [`desenho/`](desenho) | pronto (0.7.0), **camada do PS1, opcional** | as primitivas do PS1 (OT, `POLY_*`, `LoadImage`) pintadas pelo RDP, para o jogo decompilado aparecer na tela cedo |
-| [`malha/`](malha) | pronto (0.10.0) | modelos 3D do PS1 convertidos no computador e desenhados pelo RSP com o Tiny3D, uma chamada por objeto. Inclui personagem com ossos e modelo que muda de forma. Nativo |
-| tradutor de MIPS (abaixo) | 0.2.0 | leva o código de máquina do PS1 para o N64, quando não há decompilação |
+| Módulo | O que faz |
+|---|---|
+| [`novo/`](novo) | cria a pasta do port. Junto vêm `kit.mk`, que liga os módulos, e `psx/`, com os cabeçalhos do PS1 (`libgpu.h`, `libsnd.h`...) |
+| [`som/`](som) | efeitos, eco, ruído e música em sequência (SEQ/SEP), a partir dos bancos do PS1 |
+| [`dados/`](dados) | converte texturas, paletas, música, fala e vídeo |
+| [`sistema/`](sistema) | disco dentro da ROM, controle e save no memory card |
+| [`gte/`](gte) | a matemática 3D do PS1 (libgte e macros `gte_*`) |
+| [`malha/`](malha) | modelos 3D desenhados pelo chip gráfico, inclusive personagem com ossos e modelo que muda de forma |
+| [`desenho/`](desenho) | as primitivas 2D e 3D do PS1 (`POLY_*`, `LoadImage`, OT) e o texto de depuração |
+| [tradutor](TRADUTOR.md) | leva código de máquina do PS1 para o N64, sem decompilação |
 
-Próximo passo: baratear a costura entre ossos e provar o conjunto em N64 real.
+## O que é nativo e o que ainda é do PS1
 
-## Por que funciona
+Nenhum módulo interpreta o processador do PS1. Mesmo assim, nem tudo tem a mesma natureza:
 
-O processador do N64 (VR4300) executa as instruções do processador do PS1 (R3000A), com os mesmos registradores. A tradução é de uma instrução para uma, e quase tudo passa igual. O que muda:
+- **`malha`, `som`, `sistema` e `dados`:** usam os recursos do N64, com os dados convertidos antes.
+- **`gte`:** as contas rodam no processador do N64, mas mantêm os registradores e os arredondamentos do PS1.
+- **`desenho`:** é uma **camada do PS1**. Guarda uma cópia da memória de vídeo dele e pinta as primitivas uma a uma. Serve para o jogo aparecer cedo na tela; o que pesa deve ir para o `malha`.
 
-- **Bytes e meias-palavras:** o PS1 é little-endian e o N64 é big-endian. A memória do jogo guarda palavras inteiras na ordem do N64, e o endereço de `lb`, `lh`, `sb` e `sh` é trocado. Quando o alinhamento é conhecido, a troca não custa nada; senão, custa 1 ou 2 instruções.
-- **Memória no mesmo lugar:** a RAM do jogo fica em `0x80000000`, como no PS1, e o programa do N64 fica logo acima. Por isso ponteiros e contas de endereço passam sem mudança.
-- **Chamadas entre módulos e por ponteiro:** a primeira palavra de cada função, na RAM do jogo, guarda o endereço do código traduzido.
+## Resultados
 
-## Resultado medido
+| Módulo | Comparado com o PS1 |
+|---|---|
+| `gte` | 6 milhões de casos aleatórios contra um emulador de PS1: nenhuma diferença |
+| `som` (sequência) | 75 mil notas contra o código original da Sony: cerca de 98% iguais, fora arredondamento |
+| `desenho` | sprites iguais ponto a ponto; polígonos girados, 97% iguais ou a um degrau de cor |
+| `malha` | dois lutadores do Tekken 3 animados com os passos de uma luta: pose, textura e luz batem, a olho |
 
-No [Hercules 64](https://github.com/Sunshinin11/Hercules-64), trocando só a lógica do jogo de C recompilado para o código deste conversor, na mesma cena da fase 1, no emulador ares-64:
-
-| | Quadros por segundo | Tempo por quadro |
+| Processador por quadro | Jeito do PS1 | Com `malha` |
 |---|---:|---:|
-| C recompilado | 11,0 | 91,0 ms |
-| Traduzido | **15,9** | **63,1 ms** |
+| Anel de 288 quadrados com textura e luz | 23,7 ms | **0,6 ms** |
+| Cabeça com expressões, 192 quadrados | 11,2 ms | **1,4 ms** |
+| Dois lutadores do Tekken 3, cerca de 2.100 triângulos | não medido | **3,5 ms** |
 
-São números de emulador. O Hercules 64 ainda não está finalizado, e o resto do ganho dele veio de outras mudanças.
+**Tudo foi medido no emulador [ares-64](https://github.com/AXDOOMER/ares-64), só o tempo de processador.** Ele não mede direito o tempo dos chips gráficos. O kit ainda não foi testado num N64 real.
 
-## O que não faz
+## Exemplos
 
-- **Gráficos, som, disco e controle.** Isso é hardware do PS1; precisa ser escrito para o N64.
-- **GTE** (a conta 3D do PS1) só entra com `"gte": true` no JSON; veja [`gte/`](gte). Sem isso, as funções que o usam ficam de fora, e a ferramenta avisa quais são.
-- `lwl`, `lwr`, `swl`, `swr`, `syscall` e COP0: as funções que usam isso também ficam de fora.
-- **Código que se modifica** enquanto roda.
-- **Ponteiros de função guardados em dados.** A ferramenta acha funções por `jal` e por endereços montados no código. As que só aparecem em tabelas de dados precisam ser listadas em `functions`.
+Cada pasta de [`examples/`](examples) vira uma ROM com `make N64_INST=/caminho/da/libdragon`. `malha` e `forma` pedem também `T3D=/caminho/do/tiny3d`.
 
-Cada função que fica de fora é escrita em C e ligada pelo campo `native`.
-
-## Como usar
-
-Precisa de Python 3 e da [libdragon](https://github.com/DragonMinded/libdragon) (testado com a branch `preview`, commit `39d0d609`).
-
-```bash
-python3 translate.py jogo.json build/
-```
-
-```json
-{
-  "images": [
-    { "name": "main", "file": "SLUS_000.00", "resident": true },
-    { "name": "level", "file": "level.bin", "base": "0x80060000",
-      "entry": ["0x80060010"], "functions": ["0x80060400"] }
-  ],
-  "setsp": "0x80015000",
-  "native": { "0x80012345": "minha_funcao" },
-  "full_state": []
-}
-```
-
-| Campo | O que é |
+| Exemplo | Mostra |
 |---|---|
-| `file`, `base` | Arquivo e endereço de carga. Em `PS-X EXE`, base e entrada saem do cabeçalho |
-| `entry`, `functions` | Endereços de funções conhecidas |
-| `gp` | Valor do `$gp` da imagem, se ela usar |
-| `resident` | A imagem fica sempre na memória |
-| `limit` | Fim do código, quando outra imagem carrega por cima do final desta |
-| `native` | Funções do jogo trocadas por C: `void f(Ps1Cpu *cpu)`, com argumentos em `gpr[4]` a `gpr[7]` e retorno em `gpr[2]` |
-| `full_state` | Funções de `native` que precisam de todos os registradores |
-| `setsp` | Endereço do `SetSp` da biblioteca do PS1, se houver |
-| `gte` | `true` traduz também as instruções do GTE; [o que compilar junto](gte) |
+| `malha`, `forma` | a mesma cena do jeito do PS1 e pela malha, trocando sozinha |
+| `desenho`, `gte` | primitivas e contas 3D |
+| `som`, `sequencia` | efeitos e música |
+| `sistema`, `dados` | disco, controle, save e conversores |
+| `hello` | o tradutor |
 
-Sai um `.S` por imagem, com uma seção por função e a tabela `ps1aot_NOME`. Na ROM:
+## O que falta
 
-```c
-ps1aot_init();                            /* memoria do jogo e scratchpad */
-ps1aot_load(0x80010000, dados, tamanho);  /* copia a imagem do disco */
-ps1aot_bind(ps1aot_main);                 /* liga o codigo traduzido */
-ps1aot_call(0x80010000, 0x801FFF00, 0, 0, 0, 0);
-```
-
-## Exemplo
-
-`examples/hello` é um "jogo" de PS1 minúsculo, em assembly: ordena bytes, soma meias-palavras, usa recursão, ponteiro de função, tabela de saltos, scratchpad, GTE e uma função em C. A ROM confere o resultado e mostra `OK`.
-
-```bash
-cd examples/hello
-make N64_INST=/opt/libdragon
-```
-
-## Arquivos
-
-| Arquivo | Conteúdo |
-|---|---|
-| `ps1aot.py` | O tradutor |
-| `translate.py` | Linha de comando e leitura do JSON |
-| `runtime/` | Passagem entre o código do jogo e o C, memória e carga |
-| `examples/hello` | Exemplo completo |
-
-O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 imagens dele saem idênticas antes e depois da separação da ferramenta. A linha de comando com JSON é nova: roda o exemplo inteiro e traduziu 101 funções do executável do Hercules, que montaram sem erro. No executável do Tekken 3 foram 1.033, 36 delas graças ao GTE, também montadas sem erro. Ela ainda não moveu um jogo completo sozinha.
+- Testar em N64 real.
+- Baratear os pontos que misturam ossos no `malha`.
+- Modulação entre vozes no `som` e `SetDrawStp` no `desenho`.
+- Eventos, linhas de execução e interrupções do PS1 precisam ser refeitos em cada jogo.
 
 ---
 
@@ -122,114 +85,77 @@ O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 image
 
 # mips-ps1-to-n64 (English)
 
-Translates the MIPS code of a PlayStation game into Nintendo 64 CPU assembly, on your computer, before the ROM is built. No interpreter or CPU emulator runs on the console: the game's own code does.
+A kit for bringing PlayStation games to the Nintendo 64. It is made for projects that are **already decompiled**: the game code keeps calling the PS1 functions by the same names, and the kit carries each one out on the N64. For games without a decompilation there is a [machine code translator](TRADUTOR.md#english).
 
-> This repository holds only the tool and an example written for it. There is no ISO, ROM or game code here. What the tool generates from your disc contains game code: do not publish it.
+> There is no ISO, ROM or game data here, only tools and made-up examples. What the converters generate from your disc belongs to the game: do not publish it.
+
+## Getting started
+
+You need Python 3 and [libdragon](https://github.com/DragonMinded/libdragon), `preview` branch (tested with commit `39d0d609`; it is being renamed Reality Dev Kit). The `malha` module also needs a compiled [Tiny3D](https://github.com/HailToDodongo/tiny3d).
+
+```sh
+python3 novo/novo.py ../my-port --nome "My Port"
+cd ../my-port
+make N64_INST=/path/to/libdragon
+```
+
+The ROM already runs, with a 3D cube and a working controller. From there, replace the sample with your game's code. Step by step in [`novo/`](novo#english).
 
 ## Modules
 
-The kit helps bring PS1 games to the N64. It grows one module at a time:
+Each one works on its own and has its own manual.
 
-| Module | Status | Purpose |
-|---|---|---|
-| [`novo/`](novo) | done (0.12.0) | **start here:** creates a port folder with the modules wired in, plus headers with the PS1 names |
-| [`som/`](som) | done (0.14.0) | hiss-free sound for **already decompiled** projects: converts the PS1 banks, plays effects and sequenced music (SEQ/SEP) on the N64 with the original reverb, and measures the result against the original |
-| [`sistema/`](sistema) | done (0.3.0) | disc inside the ROM, controller and memory card saves, also for already decompiled projects |
-| [`dados/`](dados) | done (0.4.0) | converters: textures, palettes, music, speech and video |
-| [`gte/`](gte) | done (0.6.0) | the PS1's 3D math with the same numbers: libgte functions and `gte_*` macros for decompiled projects, and GTE instructions in the translator |
-| [`desenho/`](desenho) | done (0.7.0), **PS1 layer, optional** | PS1 primitives (OT, `POLY_*`, `LoadImage`) painted by the RDP, to get a decompiled game on screen early |
-| [`malha/`](malha) | done (0.10.0) | PS1 3D models converted on your computer and drawn by the RSP through Tiny3D, one call per object. Includes characters with bones and models that change shape. Native |
-| MIPS translator (below) | 0.2.0 | brings PS1 machine code to the N64 when there is no decompilation |
+| Module | What it does |
+|---|---|
+| [`novo/`](novo#english) | creates the port folder. Comes with `kit.mk`, which wires the modules, and `psx/`, with the PS1 headers (`libgpu.h`, `libsnd.h`...) |
+| [`som/`](som#english) | sound effects, reverb, noise and sequenced music (SEQ/SEP), from the PS1 banks |
+| [`dados/`](dados#english) | converts textures, palettes, music, speech and video |
+| [`sistema/`](sistema#english) | disc inside the ROM, controller and memory card saves |
+| [`gte/`](gte#english) | the PS1's 3D math (libgte and `gte_*` macros) |
+| [`malha/`](malha#english) | 3D models drawn by the graphics chip, including characters with bones and models that change shape |
+| [`desenho/`](desenho#english) | the PS1's 2D and 3D primitives (`POLY_*`, `LoadImage`, OT) and debug text |
+| [translator](TRADUTOR.md#english) | brings PS1 machine code to the N64, without a decompilation |
 
-Next step: making bone seams cheaper and proving the whole set on a real N64.
+## What is native and what is still PS1-shaped
 
-## Why it works
+No module interprets the PS1 CPU. Still, they are not all alike:
 
-The N64 CPU (VR4300) executes the PS1 CPU (R3000A) instructions, with the same registers. Translation is one instruction to one, and nearly everything passes unchanged. What changes:
+- **`malha`, `som`, `sistema` and `dados`:** use N64 features, with data converted beforehand.
+- **`gte`:** the math runs on the N64 CPU, but keeps the PS1's registers and rounding.
+- **`desenho`:** is a **PS1 layer**. It keeps a copy of the PS1 video memory and paints primitives one by one. It gets a game on screen early; whatever is heavy should move to `malha`.
 
-- **Bytes and halfwords:** the PS1 is little-endian and the N64 is big-endian. Game memory stores whole words in N64 order, and the address of `lb`, `lh`, `sb` and `sh` is swapped. When the alignment is known the swap is free; otherwise it costs 1 or 2 instructions.
-- **Memory in the same place:** game RAM sits at `0x80000000`, as on the PS1, with the N64 program right above it. Pointers and address arithmetic need no changes.
-- **Calls across modules and through pointers:** the first word of each function, in game RAM, holds the address of the translated code.
+## Results
 
-## Measured result
+| Module | Compared with the PS1 |
+|---|---|
+| `gte` | 6 million random cases against a PS1 emulator: no differences |
+| `som` (sequences) | 75 thousand notes against Sony's original code: about 98% equal, apart from rounding |
+| `desenho` | sprites equal pixel by pixel; rotated polygons 97% equal or one color step away |
+| `malha` | two Tekken 3 fighters animated with the steps of a fight: pose, texture and lighting match, by eye |
 
-In [Hercules 64](https://github.com/Sunshinin11/Hercules-64), changing only the game logic from recompiled C to this translator's output, same level 1 scene, in the ares-64 emulator:
-
-| | Frames per second | Time per frame |
+| CPU per frame | The PS1 way | With `malha` |
 |---|---:|---:|
-| Recompiled C | 11.0 | 91.0 ms |
-| Translated | **15.9** | **63.1 ms** |
+| Ring of 288 textured, lit quads | 23.7 ms | **0.6 ms** |
+| Head with expressions, 192 quads | 11.2 ms | **1.4 ms** |
+| Two Tekken 3 fighters, about 2,100 triangles | not measured | **3.5 ms** |
 
-These are emulator figures. Hercules 64 is not finished, and the rest of its speedup came from other changes.
+**Everything was measured on the [ares-64](https://github.com/AXDOOMER/ares-64) emulator, CPU time only.** It does not time the graphics chips properly. The kit has not been tested on a real N64 yet.
 
-## What it does not do
+## Examples
 
-- **Graphics, sound, disc and controller.** That is PS1 hardware and has to be written for the N64.
-- **GTE** (the PS1 3D math unit) is only translated with `"gte": true` in the JSON; see [`gte/`](gte). Otherwise functions that use it are left out, and the tool lists them.
-- `lwl`, `lwr`, `swl`, `swr`, `syscall` and COP0: functions using these are left out too.
-- **Self-modifying code.**
-- **Function pointers stored in data.** The tool finds functions through `jal` and through addresses built in code. Those that only appear in data tables must be listed in `functions`.
+Each folder in [`examples/`](examples) becomes a ROM with `make N64_INST=/path/to/libdragon`. `malha` and `forma` also need `T3D=/path/to/tiny3d`.
 
-Each function left out is written in C and connected through the `native` field.
-
-## Usage
-
-You need Python 3 and [libdragon](https://github.com/DragonMinded/libdragon) (tested with the `preview` branch, commit `39d0d609`).
-
-```bash
-python3 translate.py game.json build/
-```
-
-```json
-{
-  "images": [
-    { "name": "main", "file": "SLUS_000.00", "resident": true },
-    { "name": "level", "file": "level.bin", "base": "0x80060000",
-      "entry": ["0x80060010"], "functions": ["0x80060400"] }
-  ],
-  "setsp": "0x80015000",
-  "native": { "0x80012345": "my_function" },
-  "full_state": []
-}
-```
-
-| Field | Meaning |
+| Example | Shows |
 |---|---|
-| `file`, `base` | File and load address. For `PS-X EXE`, base and entry come from the header |
-| `entry`, `functions` | Addresses of known functions |
-| `gp` | The image's `$gp` value, if it uses one |
-| `resident` | The image is always in memory |
-| `limit` | End of the code, when another image loads over this one's tail |
-| `native` | Game functions replaced by C: `void f(Ps1Cpu *cpu)`, arguments in `gpr[4]` to `gpr[7]`, result in `gpr[2]` |
-| `full_state` | `native` functions that need every register |
-| `setsp` | Address of the PS1 library's `SetSp`, if present |
-| `gte` | `true` also translates GTE instructions; [what to compile with it](gte) |
+| `malha`, `forma` | the same scene the PS1 way and through the mesh, switching by itself |
+| `desenho`, `gte` | primitives and 3D math |
+| `som`, `sequencia` | sound effects and music |
+| `sistema`, `dados` | disc, controller, saves and converters |
+| `hello` | the translator |
 
-You get one `.S` per image, with one section per function and the `ps1aot_NAME` table. In the ROM:
+## What is missing
 
-```c
-ps1aot_init();                          /* game memory and scratchpad */
-ps1aot_load(0x80010000, data, size);    /* copy the image from the disc */
-ps1aot_bind(ps1aot_main);               /* connect the translated code */
-ps1aot_call(0x80010000, 0x801FFF00, 0, 0, 0, 0);
-```
-
-## Example
-
-`examples/hello` is a tiny PS1 "game" in assembly: it sorts bytes, sums halfwords, and uses recursion, a function pointer, a jump table, the scratchpad, the GTE and one C function. The ROM checks the result and shows `OK`.
-
-```bash
-cd examples/hello
-make N64_INST=/opt/libdragon
-```
-
-## Files
-
-| File | Contents |
-|---|---|
-| `ps1aot.py` | The translator |
-| `translate.py` | Command line and JSON reader |
-| `runtime/` | Switching between game code and C, memory and loading |
-| `examples/hello` | Complete example |
-
-Hercules 64 uses the same `ps1aot.py` with its own adapter. Its 15 images come out identical before and after the tool was split out. The JSON command line is new: it runs the full example and translated 101 functions from the Hercules executable, which assembled without errors. On the Tekken 3 executable it was 1,033, 36 of them thanks to the GTE, also assembled without errors. It has not driven a complete game on its own yet.
+- Testing on a real N64.
+- Cheaper vertices that blend bones in `malha`.
+- Voice modulation in `som` and `SetDrawStp` in `desenho`.
+- PS1 events, threads and interrupts have to be redone in each game.
