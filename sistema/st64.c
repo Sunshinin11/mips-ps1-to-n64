@@ -1,4 +1,4 @@
-/* st64: o video do PS1 em pedacos (libcd, funcoes St*). O filme precisa estar no disco.pak: ./disco ... --com "*.STR". Cada quadro sai com o cabecalho ja nos
+/* st64: o video do PS1 em pedacos (libcd, funcoes St*). O filme precisa estar na pasta do disco: ./disco ... --com "*.STR". Cada quadro sai com o cabecalho ja nos
  * numeros do N64, e os dados como estao no disco, prontos para DecDCTvlc. So a imagem: o som do filme vai por dados/xa.py.
  * Abrir video no processador do N64 e lento (uns poucos quadros por segundo): serve para o jogo andar; o caminho bom e dados/filme.py + filme64. */
 #include <libdragon.h>
@@ -30,15 +30,30 @@ static void setor(const uint8_t *b) {
     if (s_qe < 0 || Q[s_qe].h.frameCount != q || k >= Q[s_qe].set) return;
     memcpy(s_an + Q[s_qe].pos * 2016 + k * 2016, b + 32, 2016); if (k == Q[s_qe].set - 1) { Q[s_qe].st = 2; s_qe = -1; if (s_f) s_f(); }
 }
+/* (o quadro tem so 16 linhas: um maior que o do filme estouraria a memoria que o jogo reservou)
+ * filme que nao esta na ROM: em vez de prender o jogo, saem quadros pretos com a contagem correndo oito vezes mais depressa, ate ele achar que o filme acabou */
+static bool s_falso;
+__attribute__((weak)) bool filme64_no_setor(int l) { return false; }      /* dados/filme64.c */
+static void quadro_preto(void) {
+    static uint32_t b[504]; if (!s_ns) return; for (int i = 0; i < MAXQ; i++) if (Q[i].st >= 2) return;
+    if (!b[0]) { uint8_t *o = (uint8_t *)b; uint32_t bits = 0; int nb = 0, p = 8; static const uint8_t c[8] = { 120, 0, 0, 0x38, 1, 0, 2, 0 }; memcpy(o, c, 8);
+        for (int k = 0; k < 120; k++) { int dc = k % 6 < 2 ? 0 : 0x200; bits = bits << 12 | dc << 2 | 2; nb += 12; while (nb >= 16) { uint16_t w = bits >> (nb - 16); o[p++] = w; o[p++] = w >> 8; nb -= 16; } } }
+    memcpy(s_an, b, sizeof b); uint32_t q = (uint32_t)(get_ticks_ms() - s_t) * 120 / 1000 + (s_de ? s_de : 1); if (s_ate && q > s_ate) q = s_ate;
+    Q[0].pos = 0; Q[0].set = 1; Q[0].st = 2; Q[0].h = (StHEADER){ 0x160, 0x8001, 0, 1, q, 192, 320, 16, 0, 0 }; CdIntToPos(s_ini + q * 10, (CdlLOC *)Q[0].h.loc); if (s_f) s_f();
+}
 /* o disco anda sozinho, 150 setores por segundo, desde o pedido de leitura */
 void StCdInterrupt(void) {
     int v = ds64_video(); if (v < 0) v = cd64_video(); if (v < 0 || !s_an) { s_ini = -1; return; }
-    if (v != s_ini) { s_ini = s_lba = v; s_t = get_ticks_ms(); }
+    if (v != s_ini) {
+        s_ini = s_lba = v; s_t = get_ticks_ms(); s_falso = false;
+        if (filme64_no_setor(v)) { s_falso = true; s_t = get_ticks_ms() - 3600000; }      /* ja passou inteiro: para o jogo, o filme esta no fim */
+    }
+    if (s_falso) { quadro_preto(); return; }
     int ate = v + 8 + (int)((uint32_t)(get_ticks_ms() - s_t) * 3 / 20), livres = 0; for (int i = 0; i < MAXQ; i++) livres += Q[i].st < 2;
     static uint8_t b[2048] __attribute__((aligned(8)));
     for (int n = 0; s_lba < ate && n < 40; n++) {
         if (s_qe < 0 && livres < 6) { s_t += (ate - s_lba) * 20 / 3; break; }      /* o jogo esta atrasado: o disco espera por ele em vez de perder quadros */
-        if (!disco_setores(s_lba, 1, b)) { static int foi; if (foi != s_ini) { foi = s_ini; debugf("st64: o setor %d nao esta no disco.pak; inclua o filme com --com\n", s_lba); } s_lba = ate; break; }
+        if (!disco_setores(s_lba, 1, b)) { if (s_lba == v) { s_falso = true; debugf("st64: o filme do setor %d nao esta na ROM: passa em branco. Para ele aparecer, converta-o com dados/filme.py\n", s_lba); quadro_preto(); return; } s_lba = ate; break; }
         setor(b); s_lba++;
     }
 }

@@ -17,7 +17,7 @@ static int bons, ruins;
 static void ve(bool ok, const char *o) { if (ok) bons++; else { ruins++; printf("FALHOU: %s\n", o); debugf("FALHOU: %s\n", o); } }
 static uint32_t soma(const uint8_t *b, int n) { uint32_t h = 0x811C9DC5; while (n--) h = (h ^ *b++) * 0x01000193; return h; }
 static void disco(void) {
-    disco_init("rom:/disco.pak"); uint8_t *m = memalign(16, 256 * 1024);
+    disco_init("rom:/d"); uint8_t *m = memalign(16, 256 * 1024);
     for (int i = 0; i < NL; i++) {
         const DiscoArq *a = disco_acha(L[i].n); ve(a && a->tam == L[i].tam && a->lba == L[i].lba, L[i].n); if (!a) continue;
         ve(disco_le(a, m, 0, 1 << 30) == L[i].tam && soma(m, L[i].tam) == L[i].soma, "arquivo inteiro");

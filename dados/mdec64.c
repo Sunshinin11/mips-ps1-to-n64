@@ -2,6 +2,7 @@
  * A imagem sai como o PS1 a poria na memoria (little-endian, tiras de 16 pontos de largura): vai direto para o LoadImage do modulo desenho. */
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 #include "libpress.h"
 /* codigos: (corrida, valor) em grupos de mesmo comprimento; o que decide o grupo e quantos zeros vem antes */
 static const uint8_t T8[8][2] = { { 13, 1 }, { 0, 6 }, { 12, 1 }, { 11, 1 }, { 3, 2 }, { 1, 3 }, { 0, 5 }, { 10, 1 } }, T10[8][2] = { { 16, 1 }, { 5, 2 }, { 0, 7 }, { 2, 3 }, { 1, 4 }, { 15, 1 }, { 14, 1 }, { 4, 2 } },
@@ -73,11 +74,13 @@ static void idct1(const int32_t *i, int32_t *o, int pi, int po, int arr, int sh)
     int q0 = b * C1 + d * C3 + f * C5 + h * C7, q1 = b * C3 - d * C7 - f * C1 - h * C5, q2 = b * C5 - d * C1 + f * C7 + h * C3, q3 = b * C7 - d * C5 + f * C3 - h * C1;
     o[0] = (p0 + q0) >> sh; o[7 * po] = (p0 - q0) >> sh; o[po] = (p1 + q1) >> sh; o[6 * po] = (p1 - q1) >> sh; o[2 * po] = (p2 + q2) >> sh; o[5 * po] = (p2 - q2) >> sh; o[3 * po] = (p3 + q3) >> sh; o[4 * po] = (p3 - q3) >> sh;
 }
+static uintptr_t s_inv;                  /* 2: a lista esta na memoria de um jogo traduzido, com as meias palavras trocadas dentro de cada palavra */
+#define LE_(p) (*(const uint16_t *)((uintptr_t)(p) ^ s_inv))
 static void bloco(int32_t *o) {
-    int32_t c[64] = { 0 }, t[64]; while (s_p < s_pf && *s_p == 0xFE00) s_p++;
+    int32_t c[64] = { 0 }, t[64]; while (s_p < s_pf && LE_(s_p) == 0xFE00) s_p++;
     if (s_p >= s_pf) { memset(o, 0, 256); return; }
-    int w = *s_p++, q = w >> 10, k = 0, so = 1; c[0] = (((w & 0x3FF) ^ 0x200) - 0x200) * QT[0] * 4;       /* 2 bits de fracao */
-    while (s_p < s_pf) { w = *s_p++; if (w == 0xFE00) break; k += (w >> 10) + 1; if (k > 63) break; int z = ZZ[k], v = (((w & 0x3FF) ^ 0x200) - 0x200) * QT[z] * q; v >>= 1; c[z] = v > 8191 ? 8191 : v < -8192 ? -8192 : v; so = 0; }
+    int w = LE_(s_p), q = w >> 10, k = (s_p++, 0), so = 1; c[0] = (((w & 0x3FF) ^ 0x200) - 0x200) * QT[0] * 4;       /* 2 bits de fracao */
+    while (s_p < s_pf) { w = LE_(s_p); s_p++; if (w == 0xFE00) break; k += (w >> 10) + 1; if (k > 63) break; int z = ZZ[k], v = (((w & 0x3FF) ^ 0x200) - 0x200) * QT[z] * q; v >>= 1; c[z] = v > 8191 ? 8191 : v < -8192 ? -8192 : v; so = 0; }
     if (so) { int v = (c[0] + 16) >> 5; for (int i = 0; i < 64; i++) o[i] = v; return; }
     for (int i = 0; i < 8; i++) idct1(c + i * 8, t + i * 8, 1, 1, 1 << 11, 12);
     for (int i = 0; i < 8; i++) idct1(t + i, o + i, 8, 8, 1 << 15, 16);
@@ -93,16 +96,45 @@ static void macro(void) {
     }
     s_tn = bpp ? 768 : 512; s_tp = 0;
 }
-void DecDCTin(const void *buf, int modo) { const uint16_t *b = buf; s_p = b + 2; s_pf = s_p + b[1] * 2; s_modo = modo; s_tn = s_tp = 0; if (s_ci) s_ci(); }
-/* o aviso de fim costuma pedir a tira seguinte: sai daqui em laco, sem empilhar uma chamada dentro da outra */
-void DecDCTout(void *img, int pal) {
-    uint8_t *d = img; int n = pal * 4; while (n > 0) { if (s_tp == s_tn) macro(); int k = s_tn - s_tp; if (k > n) k = n; memcpy(d, s_t + s_tp, k); d += k; n -= k; s_tp += k; }
+/* ------ a tira inteira no RSP (rsp_mdec64.S): 16 pontos de largura, 15 bits. O de 24 bits continua na CPU */
+#ifdef N64
+#include <libdragon.h>
+DEFINE_RSP_UCODE(rsp_mdec64);
+static uint32_t s_rid, s_onde[4] __attribute__((aligned(16))); static bool s_nova; bool mdec64_sem_rsp;
+static bool tira_rsp(void *d, int n) {      /* a saida fica em bswap32 da ordem do PS1, que e a ordem do jogo na ponte */
+    if (mdec64_sem_rsp || s_modo & 1 || n < 512 || n & 511 || (uintptr_t)d & 7 || s_tp != s_tn || !s_p) return false;
+    if (!s_rid) { rspq_init(); s_rid = rspq_overlay_register(&rsp_mdec64); }
+    if (s_nova) { s_nova = false; if (s_pf > s_p) data_cache_hit_writeback(s_p, (const uint8_t *)s_pf - (const uint8_t *)s_p + 2); }
+    data_cache_hit_writeback_invalidate(d, n); data_cache_hit_writeback_invalidate(s_onde, 16);
+    rspq_write(s_rid, 0, s_inv | (s_modo & 2 ? 0x8000 : 0), PhysicalAddr(s_p), PhysicalAddr(s_pf), PhysicalAddr(d), n / 512, PhysicalAddr(s_onde), 0);
+    rspq_syncpoint_t t = rspq_syncpoint_new(); rspq_flush(); rspq_syncpoint_wait(t);
+    s_p = (const uint16_t *)((uintptr_t)s_p + (*(volatile uint32_t *)UncachedAddr(s_onde) - PhysicalAddr(s_p))); return true;
+}
+#define NOVA() (s_nova = true)
+#else
+static int tira_rsp(void *d, int n) { return 0; }
+#define NOVA() (void)0
+#endif
+static void pronto(void) {     /* o aviso de fim costuma pedir a tira seguinte: sai daqui em laco, sem empilhar uma chamada dentro da outra */
     s_falta++; if (s_dentro) return;
     s_dentro = 1; while (s_falta) { s_falta--; if (s_co) s_co(); } s_dentro = 0;
 }
+void DecDCTin(const void *buf, int modo) { const uint16_t *b = buf; s_p = b + 2; s_pf = s_p + b[1] * 2; s_modo = modo; s_inv = 0; s_tn = s_tp = 0; NOVA(); if (s_ci) s_ci(); }
+void mdec64_lista_ps1(const void *buf, int modo) { const uint16_t *b = buf; s_inv = 2; s_p = b + 2; s_pf = s_p + LE_(b) * 2; s_modo = modo; s_tn = s_tp = 0; NOVA(); if (s_ci) s_ci(); }      /* DecDCTin para a ponte: le direto da memoria do jogo */
+static void vira(uint32_t *p, int n) { for (; n > 0; n -= 4, p++) *p = __builtin_bswap32(*p); }
+static void tira(void *img, int n) { uint8_t *d = img; while (n > 0) { if (s_tp == s_tn) macro(); int k = s_tn - s_tp; if (k > n) k = n; memcpy(d, s_t + s_tp, k); d += k; n -= k; s_tp += k; } }
+void DecDCTout(void *img, int pal) { if (tira_rsp(img, pal * 4)) vira(img, pal * 4); else tira(img, pal * 4); pronto(); }
+/* para a ponte: d na memoria do jogo, na ordem dela (d em multiplo de 4) */
+void mdec64_tira_ps1(void *d, int pal) { if (!tira_rsp(d, pal * 4)) { tira(d, pal * 4); vira(d, pal * 4); } pronto(); }
 int DecDCTinSync(int m) { return 0; }
 int DecDCToutSync(int m) { return 0; }
 int DecDCTinCallback(void (*f)(void)) { s_ci = f; return 0; }
 int DecDCToutCallback(void (*f)(void)) { s_co = f; return 0; }
 DECDCTENV *DecDCTGetEnv(DECDCTENV *e) { memcpy(e->iq_y, QT, 64); memcpy(e->iq_c, QT, 64); memset(e->dct, 0, sizeof e->dct); return e; }
 DECDCTENV *DecDCTPutEnv(DECDCTENV *e) { return e; }              /* a tabela de quantizacao e sempre a padrao */
+
+/* o jogo vai escrever em [d, d+n): se ali ainda ha lista por ler (no PS1 o aparelho ja a tinha engolido), o resto dela vai para um canto seguro */
+void mdec64_protege(const void *d, int n) {
+    static uint16_t *g; const uint8_t *a = (const uint8_t *)((uintptr_t)s_p & ~(uintptr_t)3), *z = (const uint8_t *)s_pf, *o = d; if (!s_p || s_p >= s_pf || o >= z || o + n <= a) return;
+    uint16_t *q = malloc(z - a + 4); if (!q) return; memcpy(q, a, (z - a + 3) & ~(size_t)3); s_p = q + (s_p - (const uint16_t *)a); s_pf = q + (z - a) / 2; free(g); g = q; NOVA();
+}

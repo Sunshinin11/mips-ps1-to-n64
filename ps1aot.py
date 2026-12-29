@@ -13,7 +13,7 @@ O VR4300 executa as mesmas instrucoes do R3000A, com os mesmos registradores. A 
 GTE (COP2), quando ligado (gte=True): mover valores vira load/store na area gte64 (gte/gte64.h) e cada operacao vira uma chamada
 a uma funcao com aquela conta ja resolvida. Nada e decodificado em execucao.
 
-Nao traduz COP0, syscall nem lwl/lwr/swl/swr: funcoes que usam isso ficam em C e sao chamadas pela tabela.
+Nao traduz COP0 nem syscall: funcoes que usam isso ficam em C e sao chamadas pela tabela.
 """
 import re, struct, sys, collections
 
@@ -23,15 +23,26 @@ class Aot:
     saem pela tabela, nunca sao erro); rt: prefixo das rotinas de apoio em assembly."""
     def __init__(s, name, data, base, gp=None, setsp=None, resident=0, rt='ps1aot', gte=False, gte_flag=False):
         s.n, s.d, s.b, s.gp, s.setsp, s.resident, s.rt = name, data, base, gp, setsp, resident, rt
-        s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
+        s.copia = None; s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
         s.gte, s.gte_flag, s.gteops = gte, gte_flag, set()
         if gte: s.rw = s.rw_gte
-    table_prefix = 'ps1aot'
+    table_prefix = 'ps1aot'; pede_lacos = None; lacos = {}
     light = staticmethod(lambda sym: True)       # True: a funcao C so precisa de a0-a3, pilha e v0/v1
     def w(s, a): return struct.unpack_from('<I', s.d, a - s.b)[0]
     def inimg(s, a): return s.b <= a <= s.b + len(s.d) - 4
 
     # efeito de uma instrucao: (le, escreve)
+    nomes = ()
+    def comeca(s, t):
+        """uma funcao pode comecar em t? Antes dela o codigo acaba (jr $ra, ou um salto sem volta: funcao que nunca retorna), ou ela abre pilha, ou alguem deu nome a ela"""
+        if t & 3: return False
+        if t in s.nomes or s.w(t) >> 16 == 0x27BD and s.w(t) & 0x8000: return True
+        for k in range(5):                                      # pode haver nops de alinhamento
+            if not s.inimg(t - 8 - k * 4): return t <= s.b + 4      # a primeira do modulo, ou logo depois de uma palavra de cabecalho
+            i = s.w(t - 8 - k * 4)
+            if i == 0x03E00008 or i >> 26 == 2 or i >> 16 == 0x1000: return True
+            if s.w(t - 4 - k * 4): return False
+        return False
     @staticmethod
     def rw(i):
         op, rs, rt, rd, fn = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31, i & 63
@@ -52,6 +63,7 @@ class Aot:
         if op in (6, 7): return (rs,), ()
         if op == 15: return (), (rt,)
         if 8 <= op < 15: return (rs,), (rt,)
+        if op in (0x22, 0x26): return (rs, rt), (rt,)          # lwl e lwr juntam com o que ja havia no registrador
         if 0x20 <= op < 0x28: return (rs,), (rt,)
         if 0x28 <= op < 0x30: return (rs, rt), ()
         return None
@@ -97,7 +109,9 @@ class Aot:
         op, rs, rt, rd = i >> 26, i >> 21 & 31, i >> 16 & 31, i >> 11 & 31; f = s.f_
         def call(name):
             if live >> 1 & 1: raise SystemExit('%s: $at em uso no GTE em %08x' % (s.n, x))
-            return ['or $1,$31,$0', 'jal gte64_p_%s' % name, 'nop']
+            v = [r for r in (*range(2, 16), 24, 25) if live >> r & 1]             # a conta usa os registradores de rascunho: guarda so os que o jogo ainda vai ler
+            g = [(r, '%%gp_rel(gte64_salva+%d)($28)' % (32 + k * 4)) for k, r in enumerate(v)]
+            return ['sw $%d,%s' % x for x in g] + ['or $1,$31,$0', 'jal gte64_p_%s' % name, 'nop'] + ['lw $%d,%s' % x for x in g]
         FIFO = ['lwc1 $f0,' + f(13), 'swc1 $f0,' + f(12), 'lwc1 $f0,' + f(14), 'swc1 $f0,' + f(13)]; SGN, UNS = (1, 3, 5, 8, 9, 10, 11), (7, 16, 17, 18, 19)
         if op == 0x12 and rs & 16:
             o = s.gte_op(i); y = x + 4
@@ -149,6 +163,38 @@ class Aot:
         return x + 4 + (((i & 0xFFFF) ^ 0x8000) - 0x8000) * 4
 
     def jump_table(s, x):
+        return s.jump_table_perto(x) or s.jump_table_longe(x)
+    def jump_table_longe(s, x):
+        """a base da tabela ficou guardada num registrador bem antes (lacos): addu rX,idx,rB / lw rX,lo(rX) / jr rX, com rB montado por lui+addiu. O limite
+        vem do sltiu do indice, e todo destino tem de ser codigo da imagem"""
+        r = s.w(x) >> 21 & 31; lw = add = None
+        for y in range(x - 4, x - 40, -4):
+            if not s.inimg(y): break
+            i = s.w(y)
+            if lw is None and i >> 26 == 0x23 and i >> 16 & 31 == r: lw = i; br = i >> 21 & 31; continue
+            if lw is not None and i >> 26 == 0 and i & 63 == 0x21 and i >> 11 & 31 == br: add = i; break
+        if add is None: return []
+        n = None
+        for z in range(y, y - 48, -4):
+            if s.inimg(z) and s.w(z) >> 26 == 11: n = s.w(z) & 0xFFFF; break
+        if not n or n > 512: return []
+        lo = ((lw & 0xFFFF) ^ 0x8000) - 0x8000; g = lambda v: ((v & 0xFFFF) ^ 0x8000) - 0x8000
+        for rb in (add >> 16 & 31, add >> 21 & 31):
+            for z in range(y - 4, max(s.b, y - 4096) - 4, -4):
+                i = s.w(z)
+                if i == 0x03E00008: break                             # outra funcao
+                if i >> 26 == 9 and i >> 16 & 31 == rb and i >> 21 & 31 not in (0, 29):
+                    for q in range(z - 4, max(s.b, z - 64) - 4, -4):
+                        k = s.w(q)
+                        if k >> 26 == 15 and k >> 16 & 31 == i >> 21 & 31:
+                            t = ((k & 0xFFFF) << 16) + g(i) + lo & 0xFFFFFFFF
+                            if s.inimg(t) and s.inimg(t + n * 4 - 4):
+                                o = [s.w(t + 4 * c) for c in range(n)]
+                                if all(v & 3 == 0 and s.inimg(v) and abs(v - x) < 0x8000 for v in o): return o
+                            break
+                    break
+        return []
+    def jump_table_perto(s, x):
         """jr rX com rX lido de uma tabela constante: lui r,hi / (addiu r,r,lo) / addu r,r,idx / lw rX,lo(r)"""
         rx = s.w(x) >> 21 & 31; se = lambda v: ((v & 0xFFFF) ^ 0x8000) - 0x8000
         for y in range(x - 4, x - 64, -4):
@@ -173,7 +219,6 @@ class Aot:
                 return []
             if rx in (s.rw(j) or ((), ()))[1]: return []
         return []
-
     def translate(s, funcs, keep, entries_c):
         """funcs: {addr: size}; keep: enderecos que ficam em C; entries_c: {addr: simbolo C} (funcoes C desta imagem)"""
         code = set()
@@ -200,6 +245,7 @@ class Aot:
                     if t in code: labels.add(t)
         labels |= s.jt; labels |= {x + 4 for x in slots & labels if x - 4 in code and x + 4 in code}; s.labels = labels
         s.liveness(L); s.align(L)
+        if s.pede_lacos: s.pede_lacos(s)                      # laco/laco.py: escolhe os lacos que vao para o RSP e poe os rotulos deles
         # alguma funcao le o aviso do GTE que outra deixou?
         s.flagout = s.gte and any(s.ahead(a, lambda k: k >> 21 == 0x242 and k >> 11 & 31 == 31, lambda k: k >> 25 == 0x25) for a in funcs if a in code)
         # emissao
@@ -213,6 +259,7 @@ class Aot:
             if x in slots and x - 4 in code:
                 if x in labels: slot_label.append(x)
                 continue
+            if x in s.lacos: o += s.lacos[x]
             if x in labels: o.append('L_%08X:' % x)
             if s.is_branch(i): s.branch(x, i)
             else:
@@ -226,13 +273,15 @@ class Aot:
         for x in slot_label:                       # rotulo no meio de um delay slot: copia separada
             o.append('#F %08Xs' % x); o.append('L_%08X:' % x)
             i = s.w(x)
+            s.copia = x                            # aqui valem os registradores de quem salta para ca, nao os do salto anterior
             if i: s.plain(x, i, o)
-            s.jump_out(x + 4)
+            s.copia = None; s.jump_out(x + 4)
         # funcoes em C desta imagem, chamaveis do assembly
         ctable = []
         for a, sym in sorted(entries_c.items()):
             light = s.light(sym)
             o.append('#F %08Xt' % a); o.append('T_%08X:' % a)
+            if sym.startswith('ps1aot_a_'): o.append('j %s; nop' % sym); ctable.append(a); continue
             o.append('lui $1,%%hi(%s); j %s; addiu $1,$1,%%lo(%s)' % (sym, s.rt + ('_thunk_native' if light else '_thunk_c'), sym))
             ctable.append(a)
         s.table = [(a, 'L_%08X' % a) for a in sorted(s.entries | s.jt)] + [(a, 'T_%08X' % a) for a in ctable]
@@ -390,7 +439,7 @@ class Aot:
         s.ANT = ANT
     def mod4(s, x, r):
         if r in (0, 29): return 0
-        if x in s.isslot and x - 4 in s.code:
+        if x in s.isslot and x - 4 in s.code and s.copia != x:
             st = s.IN.get(x - 4)
             if st is None: return None
             return s.astep(s.w(x - 4), st).get(r)
@@ -399,7 +448,8 @@ class Aot:
         return v
 
     # ---------------------------------------------- emissao
-    NAME = {0x20: 'lb', 0x21: 'lh', 0x23: 'lw', 0x24: 'lbu', 0x25: 'lhu', 0x28: 'sb', 0x29: 'sh', 0x2B: 'sw'}
+    NAME = {0x20: 'lb', 0x21: 'lh', 0x23: 'lw', 0x24: 'lbu', 0x25: 'lhu', 0x28: 'sb', 0x29: 'sh', 0x2B: 'sw', 0x22: 'lwl', 0x26: 'lwr', 0x2A: 'swl', 0x2E: 'swr'}
+    FLIP = {'lb': 3, 'lbu': 3, 'sb': 3, 'lh': 2, 'lhu': 2, 'sh': 2, 'lw': 0, 'sw': 0, 'lwl': 3, 'lwr': 3, 'swl': 3, 'swr': 3}       # palavra desalinhada: o pedaco certo e o do byte trocado
     def fix(s, i):
         """instrucao unica equivalente no VR4300 (sem excecao de estouro)"""
         op, fn = i >> 26, i & 63
@@ -409,8 +459,8 @@ class Aot:
     def memseq(s, x, i, scratch):
         """(prefixo, instrucao final) de um acesso a memoria; None se for uma instrucao so igual"""
         op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
-        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = {'b': 3, 'h': 2, 'w': 0}[nm[1]]
-        tmp = rt if op < 0x28 and rt else scratch
+        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = s.FLIP[nm]
+        tmp = rt if op < 0x28 and rt and op not in (0x22, 0x26) else scratch
         if rs == 28:
             if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
             a = s.gp + off & 0xFFFFFFFF; a ^= flip; hi, lo = s.hilo(a)
@@ -438,7 +488,9 @@ class Aot:
             if r is False: raise SystemExit('%s: sem registrador livre em %08x' % (s.n, x))
             return r[0] + [r[1]]
         if s.gte and op in (0x12, 0x32, 0x3A): return s.gteseq(x, i, live)
+        if op == 15 and i & 0xFFFF in (0xBF80, 0x9F80): return ['lui $%d,0x1F80' % (i >> 16 & 31)]      # espelhos dos registradores e do scratchpad: no N64 so o endereco baixo existe
         rs = i >> 21 & 31
+        if op in (8, 9) and i >> 16 & 31 == 28: return []      # partida do jogo montando o $gp dele: o do N64 nao pode mudar
         if rs == 28 and op in (8, 9):              # endereco relativo ao $gp
             if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
             a = s.gp + (((i & 0xFFFF) ^ 0x8000) - 0x8000) & 0xFFFFFFFF; rt = i >> 16 & 31
@@ -496,6 +548,7 @@ class Aot:
         if op == 3 or op == 2:
             if s.setsp is not None and t == s.setsp and op == 3: o += ['jal %s_setsp' % s.rt, slot]; return
             if not far:
+                if op == 2 and s.espera(x, t): o += ['b G_%08X' % x, slot]; s.gira(x, t); return
                 if op == 3: o += ['bal L_%08X' % t if abs(t - x) < 70000 else 'jal L_%08X' % t, slot]
                 else: o += ['b L_%08X' % t if abs(t - x) < 70000 else 'j L_%08X' % t, slot]
                 return
@@ -509,10 +562,32 @@ class Aot:
             s.need.add(t); lab = 'X_%08X' % x
             o += ['%s,%s' % (nm, lab), slot]
             s.stubs += ['%s: lui $1,0x%x; lw $1,%d($1); jr $1; nop' % ((lab,) + s.hilo(t))]
+        elif op != 1 and s.espera(x, t) or op == 1 and not rt & 16 and s.espera(x, t):
+            o += ['%s,G_%08X' % (nm, x), slot]; s.gira(x, t)
         else: o += ['%s,L_%08X' % (nm, t), slot]
+    def espera(s, x, t):
+        """o salto para tras em x fecha um laco que so le memoria, sempre nos mesmos enderecos? Entao o jogo espera um aviso mudar o valor (no PS1, uma interrupcao)"""
+        if not s.giro or not x - 64 <= t <= x: return False
+        muda = set(); I = [(y, s.w(y)) for y in range(t, x + 8, 4)]
+        for y, i in I:
+            if y == x and i >> 26 == 2: continue
+            if y not in s.code or i >> 26 in (2, 3, 0x28, 0x29, 0x2A, 0x2B, 0x2E, 0x3A) or i >> 26 == 0 and i & 63 in (8, 9, 12) or i >> 26 == 1 and i >> 20 & 1 or i >> 26 in (0x10, 0x12): return False
+            muda.update((s.rw(i) or ((), ()))[1])
+        fixo = set(range(32)) - muda; leu = False
+        for y, i in I:
+            le, esc = s.rw(i) or ((), ()); op = i >> 26; ok = all(r in fixo for r in le)
+            if 0x20 <= op <= 0x26:
+                if not ok and i >> 21 & 31 not in fixo: return False
+                leu = True
+            for r in esc: fixo.add(r) if ok or op == 15 else fixo.discard(r)
+        return leu or not muda                                 # sem ler nada e sem mudar nada: laco parado de vez
+    giro = True
+    def gira(s, x, t):
+        g = 'G_%08X' % x; s.stat['esperas'] += 1
+        s.stubs += ['%s: lui $1,%%hi(ps1aot_giro_ra); sw $31,%%lo(ps1aot_giro_ra)($1); jal ps1aot_giro; nop; lui $31,%%hi(ps1aot_giro_ra); lw $31,%%lo(ps1aot_giro_ra)($31); j L_%08X; nop' % (g, t)]
     def memseq_tmp(s, x, i, tmp):
         op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
-        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = {'b': 3, 'h': 2, 'w': 0}[nm[1]]
+        off = ((i & 0xFFFF) ^ 0x8000) - 0x8000; nm = s.NAME[op]; flip = s.FLIP[nm]
         if rs == 28:
             hi, lo = s.hilo((s.gp + off & 0xFFFFFFFF) ^ flip); return ['lui $%d,0x%x' % (tmp, hi)], '%s $%d,%d($%d)' % (nm, rt, lo, tmp)
         if off & 3 == 0: return ['xori $%d,$%d,%d' % (tmp, rs, flip)], '%s $%d,%d($%d)' % (nm, rt, off, tmp)
@@ -526,7 +601,7 @@ def sections(lines, stubs, prefix):
         if l.startswith('#F '): chunks.append([]); names.append(l[3:]); continue
         chunks[-1].append(l)
     owner = {}
-    LAB = re.compile(r'^([LTX]_[0-9A-F]+):'); REF = re.compile(r'^(b\w*)\b[^;]*?\b([LTX]_[0-9A-F]+)\b')
+    LAB = re.compile(r'^([LTXG]_[0-9A-F]+):'); REF = re.compile(r'^(b\w*)\b[^;]*?\b([LTXG]_[0-9A-F]+)\b')
     for k, c in enumerate(chunks):
         for l in c:
             m = LAB.match(l)
@@ -558,21 +633,21 @@ def sections(lines, stubs, prefix):
                 out.append(l)
     return out
 
-def discover(a, funcs, cover, native, seeds, sure=()):
+def discover(a, funcs, cover, native, seeds, sure=(), varre=True):
     """Acha funcoes a partir de enderecos conhecidos (entrada, chamadas de outras imagens) e dos jal e ponteiros lui+addiu do
     codigo ja coberto. So aceita o que se le inteiro como codigo; sure: enderecos que com certeza sao funcoes,
     aceitos mesmo pequenos ou espalhados. Preenche funcs e cover; devolve as novas."""
-    seeds = set(seeds); found_all = []
-    for x in sorted(cover):                          # ponteiros montados com lui + addiu
+    seeds = set(seeds); found_all = []; sure = set(sure)      # alvo de jal em codigo ja aceito e funcao com certeza, por menor que seja
+    for x in sorted(cover) if varre else ():        # ponteiros montados com lui + addiu
         i = a.w(x)
-        if i >> 26 == 3: seeds.add(0x80000000 | (i & 0x3FFFFFF) << 2)
+        if i >> 26 == 3: seeds.add(0x80000000 | (i & 0x3FFFFFF) << 2); sure.add(0x80000000 | (i & 0x3FFFFFF) << 2)
         if i >> 26 != 15: continue
         for y in range(x + 4, x + 44, 4):
             if y not in cover: break
             j = a.w(y)
             if j >> 26 == 9 and j >> 21 & 31 == i >> 16 & 31:
                 t = ((i & 0xFFFF) << 16) + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF
-                if a.inimg(t) and a.inimg(t - 8) and a.w(t - 8) == 0x03E00008: seeds.add(t)
+                if a.inimg(t) and a.comeca(t): seeds.add(t)
                 break
     seeds = {t for t in seeds if a.inimg(t) and t & 3 == 0}
     while seeds:
@@ -599,8 +674,33 @@ def discover(a, funcs, cover, native, seeds, sure=()):
         while hi in seen: hi += 4                    # daqui em diante pode ser codigo ja conhecido
         if max(seen) >= hi and any(y not in cover for y in range(hi, max(seen))): hi = max(seen) + 4
         if lo != t or (t not in sure and len(seen) * 8 < (hi - lo)): continue
-        funcs[t] = hi - t; found_all.append(t); cover.update(range(t, hi, 4)); seeds |= {f for f in found if a.inimg(f)}
+        funcs[t] = hi - t; found_all.append(t); cover.update(range(t, hi, 4)); n_ = {f for f in found if a.inimg(f)}; seeds |= n_; sure |= n_
     return found_all
+
+def vaos(a, funcs, cover, native):
+    """O que ninguem cita: funcao sem uso, ou chamada por um endereco calculado. No meio do codigo, o que vem logo depois de uma funcao e outra funcao;
+    fora dele, so vale o que abre pilha ou vem depois de um fim de funcao. Tem de se ler inteiro como codigo e terminar. Devolve as novas."""
+    todas = []
+    while True:
+        cob = sorted(cover); novo = []
+        if not cob: return todas
+        fins = [x + 4 for x, y in zip(cob, cob[1:]) if y != x + 4]; colado = set(); ult = cob[-1]
+        for t in fins:
+            while a.inimg(t) and t not in cover and a.w(t) == 0: t += 4
+            if a.inimg(t) and t not in cover and t < ult: colado.add(t)
+        solto = set()
+        for x in range(a.b, a.b + len(a.d) - 7, 4):
+            if x not in cover and x not in colado and a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000 and a.w(x) & 7 == 0: solto.add(x)
+        for S in (colado, solto):
+            for t in sorted(S):
+                if t in cover: continue
+                f2, c2 = {}, set(cover); n = discover(a, f2, c2, native, {t}, {t}, False)
+                if t not in f2: continue
+                fim = t + f2[t]; W = [a.w(x) for x in range(t, fim, 4)]
+                if fim not in cover and not any(w == 0x03E00008 or w >> 16 == 0x1000 or w >> 26 == 2 for w in W) or sum(w == 0 for w in W) * 2 > len(W): continue
+                funcs.update(f2); cover.update(c2); novo += n
+        if not novo: return todas
+        todas += novo
 
 def calls(data):
     """alvos de jal numa imagem"""
@@ -608,7 +708,7 @@ def calls(data):
 
 def gte_files(ops):
     """textos de gte_ops.c e gte_ops.S: as contas usadas, uma funcao cada, e a entrada em assembly de cada uma. O codigo do jogo conta que uma operacao do
-    GTE nao mexe em registrador nenhum: gte_ops.c e compilado com todos eles preservados (GTE_CFLAGS no README)."""
+    GTE usa os registradores de rascunho: em volta de cada conta so sao guardados os que o jogo ainda vai ler."""
     C = ['/* gerado por ps1aot */', '#include "gte64_aot.h"']; S = ['/* gerado por ps1aot */', '#include "gte64_aot.inc"']
     for o, fl in sorted(ops):
         n = '%05x%s' % (o, 'f' if fl else ''); C.append('GTE64_FUNCAO(gte64_f_%s, 0x%05X, %d)' % (n, o, fl)); S.append('PONTE %s' % n)
@@ -617,8 +717,13 @@ def gte_files(ops):
 def emit(a, prefix, export=(), header=''):
     """texto do .S: uma secao por funcao e, no fim, a tabela (endereco original, codigo). export: enderecos com simbolo global."""
     S = ['/* %s */' % (header or 'gerado por ps1aot; contem codigo do jogo: nao publicar'), '.set noreorder', '.set noat', '.set nomacro']
-    img = prefix[4:] if prefix.startswith('aot_') else prefix; al = set(export)
+    img = prefix[4:] if prefix.startswith('aot_') else prefix; al = set(export); pula = set(getattr(a, 'pula', ()))
     for l in sections(a.out, a.stubs, prefix):
+        m = re.match(r'^L_([0-9A-F]{8}):(.*)$', l)
+        if m and int(m[1], 16) in pula:                            # "desenho" no JSON: com o jogo atrasado a funcao volta sem fazer nada (ponte64.c, ritmo)
+            t = int(m[1], 16); pula.discard(t); S += [l[:11], 'lui $1,%hi(ponte_pula)', 'lw $1,%lo(ponte_pula)($1)', 'lui $25,%hi(ponte_pulou)', 'andi $24,$1,1', 'beq $24,$0,L_%08X_vai' % t, 'sw $1,%lo(ponte_pulou)($25)', 'jr $31', 'nop', 'L_%08X_vai:' % t]
+            if m[2].strip(): S.append(m[2].strip())
+            continue
         if l.startswith('L_') and int(l[2:10], 16) in al: S.append('.globl A_%s_%s' % (img, l[2:10])); S.append('A_%s_%s:' % (img, l[2:10]))
         S.append(l)
     S += ['.section .rodata.%s,"a",@progbits' % prefix, '.align 2', '.globl %s_%s' % (a.table_prefix, img), '%s_%s:' % (a.table_prefix, img)]

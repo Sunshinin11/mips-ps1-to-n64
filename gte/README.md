@@ -66,7 +66,7 @@ int n = gte64_frente(p, faces, 300, frente);      /* quais faces estão de frent
 Com `"gte": true`, o `translate.py` grava também `gte_ops.c` e `gte_ops.S`, só com as contas que aquele jogo usa. Mover um valor vira um `lw`/`sw`, e cada operação vira uma chamada a uma função com a conta já resolvida.
 
 - Compile **tudo** com `-DGTE64_PS1`, e inclua `gte64.c`.
-- Compile `gte_ops.c` com os registradores preservados (`-fcall-saved-2` a `-15`, `-24` e `-25`). O `Makefile` de `examples/hello` mostra como.
+- O codigo gerado guarda sozinho os registradores que o jogo ainda vai ler em volta de cada conta. `gte_ops.c` compila sem opcao especial.
 - O aviso de estouro só é calculado onde o jogo o lê. A ferramenta descobre isso sozinha; `"gte_flag": true` calcula sempre.
 
 ## O que ainda é do PS1
@@ -156,7 +156,7 @@ int n = gte64_frente(p, faces, 300, front);       /* which faces point at the ca
 With `"gte": true`, `translate.py` also writes `gte_ops.c` and `gte_ops.S`, holding only the operations that game uses. Moving a value becomes an `lw`/`sw`, and each operation becomes a call to a function with that math already resolved.
 
 - Compile **everything** with `-DGTE64_PS1`, and include `gte64.c`.
-- Compile `gte_ops.c` with registers preserved (`-fcall-saved-2` to `-15`, `-24` and `-25`). The `examples/hello` `Makefile` shows how.
+- The generated code saves the registers the game still needs around each operation. `gte_ops.c` needs no special flags.
 - The overflow flag is computed only where the game reads it. The tool works that out; `"gte_flag": true` always computes it.
 
 ## What is still PS1-shaped

@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.14.2-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.15.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -20,12 +20,21 @@ make N64_INST=/caminho/da/libdragon
 
 A ROM já roda, com um cubo 3D e o controle funcionando. Daí é trocar o exemplo pelo código do seu jogo. O passo a passo está em [`novo/`](novo).
 
+### A partir do disco, sem código-fonte
+
+```bash
+python3 converte.py jogo.json ../meu-projeto
+```
+
+Sai uma pasta de projeto em arquivos soltos: código traduzido, arquivos do CD iguais aos originais, som em WAV e filmes no formato original. Nada é comprimido e nenhuma ROM é montada. O `LEIAME.md` da pasta mostra onde fica cada ajuste. O JSON está em [TRADUTOR.md](TRADUTOR.md).
+
 ## Módulos
 
 Cada um funciona sozinho e tem o próprio manual.
 
 | Módulo | O que faz |
 |---|---|
+| [`laco/`](laco) | passa para o RSP os laços de desenho do jogo |
 | [`novo/`](novo) | cria a pasta do port. Junto vêm `kit.mk`, que liga os módulos, e `psx/`, com os cabeçalhos do PS1 (`libgpu.h`, `libsnd.h`...) |
 | [`som/`](som) | efeitos, eco, ruído e música em sequência (SEQ/SEP), a partir dos bancos do PS1 |
 | [`dados/`](dados) | converte texturas, paletas, música, fala e vídeo |
@@ -34,6 +43,7 @@ Cada um funciona sozinho e tem o próprio manual.
 | [`malha/`](malha) | modelos 3D desenhados pelo chip gráfico, inclusive personagem com ossos e modelo que muda de forma |
 | [`desenho/`](desenho) | as primitivas 2D e 3D do PS1 (`POLY_*`, `LoadImage`, OT) e o texto de depuração |
 | [bibliotecas](BIBLIOTECAS.md) | o que há e o que falta de cada biblioteca do PS1 (`libgs`, `libpress`, `libmcrd`...) |
+| [`ponte/`](ponte) | liga o jogo traduzido a todos os módulos acima, sem escrever nada por jogo |
 | [tradutor](TRADUTOR.md) | leva código de máquina do PS1 para o N64, sem decompilação |
 
 ## O que é nativo e o que ainda é do PS1
@@ -103,12 +113,21 @@ make N64_INST=/path/to/libdragon
 
 The ROM already runs, with a 3D cube and a working controller. From there, replace the sample with your game's code. Step by step in [`novo/`](novo#english).
 
+### From the disc, without source code
+
+```bash
+python3 converte.py game.json ../my-project
+```
+
+It writes a project folder of loose files: translated code, CD files identical to the originals, sound as WAV and movies in their original format. Nothing is compressed and no ROM is built. The `LEIAME.md` inside shows where each setting lives.
+
 ## Modules
 
 Each one works on its own and has its own manual.
 
 | Module | What it does |
 |---|---|
+| [`laco/`](laco) | moves the game's drawing loops to the RSP (manual in Portuguese) |
 | [`novo/`](novo#english) | creates the port folder. Comes with `kit.mk`, which wires the modules, and `psx/`, with the PS1 headers (`libgpu.h`, `libsnd.h`...) |
 | [`som/`](som#english) | sound effects, reverb, noise and sequenced music (SEQ/SEP), from the PS1 banks |
 | [`dados/`](dados#english) | converts textures, palettes, music, speech and video |
@@ -117,6 +136,7 @@ Each one works on its own and has its own manual.
 | [`malha/`](malha#english) | 3D models drawn by the graphics chip, including characters with bones and models that change shape |
 | [`desenho/`](desenho#english) | the PS1's 2D and 3D primitives (`POLY_*`, `LoadImage`, OT) and debug text |
 | [libraries](BIBLIOTECAS.md#english) | what exists and what is missing from each PS1 library (`libgs`, `libpress`, `libmcrd`...) |
+| [`ponte/`](ponte#english) | connects the translated game to every module above, with nothing written per game |
 | [translator](TRADUTOR.md#english) | brings PS1 machine code to the N64, without a decompilation |
 
 ## What is native and what is still PS1-shaped

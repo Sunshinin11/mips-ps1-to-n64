@@ -4,14 +4,14 @@ SIS = ../../sistema
 HOSTCC ?= cc
 CFLAGS += -I$(SIS) -I$(BUILD_DIR)
 all: sistema.z64
-$(BUILD_DIR)/disco: $(SIS)/disco.c $(SIS)/lz64.h
+$(BUILD_DIR)/disco: $(SIS)/disco.c
 	@mkdir -p $(dir $@); $(HOSTCC) -O2 -o $@ $<
 $(BUILD_DIR)/disco.iso: faz_disco.py
 	@mkdir -p $(dir $@); python3 $< $@ $(BUILD_DIR)/lista.inc
-filesystem/disco.pak: $(BUILD_DIR)/disco.iso $(BUILD_DIR)/disco
-	@mkdir -p filesystem; $(BUILD_DIR)/disco $< $@
+filesystem/d/disco.tab: $(BUILD_DIR)/disco.iso $(BUILD_DIR)/disco
+	@mkdir -p filesystem; $(BUILD_DIR)/disco $< $(dir $@)
 $(BUILD_DIR)/main.o: $(BUILD_DIR)/disco.iso
-$(BUILD_DIR)/sistema.dfs: filesystem/disco.pak
+$(BUILD_DIR)/sistema.dfs: filesystem/d/disco.tab
 $(BUILD_DIR)/%.o: $(SIS)/%.c
 	@mkdir -p $(dir $@); $(CC) -c $(CFLAGS) -o $@ $<
 $(BUILD_DIR)/sistema.elf: $(addprefix $(BUILD_DIR)/,main.o disco64.o controle64.o cartao64.o psyq64.o)

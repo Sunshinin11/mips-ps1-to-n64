@@ -118,8 +118,8 @@ SpuStCallbackProc SpuStSetStreamFinishedCallback(SpuStCallbackProc f) { return N
 extern int snd64_parte(int s, int p);
 #define Q(s, p) snd64_parte(s, p)
 void SsInitHot(void) { SsInit(); }
-int16_t SsVabTransfer(uint8_t *vh, uint8_t *vb, int b, int modo) { return SsVabOpenHead(vh, b); }
-int16_t SsVabOpen(uint8_t *a, VabHdr *h) { return SsVabOpenHead(a, -1); }
+int16_t SsVabTransfer(uint8_t *vh, uint8_t *vb, int b, int modo) { b = SsVabOpenHead(vh, b); if (b >= 0) SsVabTransBody(vb, b); return b; }
+int16_t SsVabOpen(uint8_t *a, VabHdr *h) { int b = SsVabOpenHead(a, -1); if (b >= 0) SsVabTransBody(a + 0x820 + (a[18] | a[19] << 8) * 512 + 512, b); return b; }
 int16_t SsVabFakeBody(int b) { return b; }
 int16_t SsSeqOpenJ(const uint32_t *d, int b) { return SsSeqOpen(d, b); }
 int16_t SsSepOpenJ(const uint32_t *d, int b, int n) { return SsSepOpen(d, b, n); }

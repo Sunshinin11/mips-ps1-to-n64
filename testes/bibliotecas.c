@@ -33,7 +33,7 @@ int cartao_lista(int p, CartaoSave *l, int m) { int k = 0; if (cartao_estado(p))
 int cartao_formata(int p) { return 0; }
 /* ---- mixer de mentira: so anota */
 static uint8_t s_vab[32 + 2048 + 512]; static int s_est[24], s_ve[24], s_vd[24], s_notas; static float s_tom[24];
-bool som_banco_usado(int b) { return !b; } uint8_t *som_banco_dados(int b) { return b ? NULL : s_vab; } void som_banco_volume(int b, int v) { s_vab[24] = v; } void som_mudo(bool m) {} int som_banco_abre(int b, const void *v) { return 0; } void som_banco_fecha(int b) {}
+bool som_banco_usado(int b) { return !b; } uint8_t *som_banco_dados(int b) { return b ? NULL : s_vab; } void som_banco_volume(int b, int v) { s_vab[24] = v; } void som_mudo(bool m) {} int som_banco_abre(int b, const void *v) { return 0; } void som_banco_fecha(int b) {} void tela64_mostra24(const Ret *d) {} int som_banco_falta(int b) { return 0; } void som_banco_corpo(int b, const void *d, int n) {}
 int som_toca(int v, int b, int p, int t, int n, int f, int e, int d) { s_notas++; if (v < 0) for (v = 0; v < 23 && s_est[v]; v++) {} s_est[v] = 1; s_ve[v] = e; s_vd[v] = d; return v; }
 int som_toca_nota(int v, int b, int p, int t, int n, int f, float vol, int pan) { return som_toca(v, b, p, t, n, f, vol * 127, vol * 127); }
 void som_volume(int v, int e, int d) { s_ve[v] = e; s_vd[v] = d; } void som_volume_direto(int v, int e, int d) { s_ve[v] = e >> 7; s_vd[v] = d >> 7; } void som_solta(uint32_t m) { for (int v = 0; v < 24; v++) if (m >> v & 1) s_est[v] = 0; } void som_corta(int v) { s_est[v] = 0; } int som_estado(int v) { return s_est[v]; } int som_envelope(int v) { return s_est[v] ? 0x7FFF : 0; }

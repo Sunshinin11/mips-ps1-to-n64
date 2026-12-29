@@ -7,18 +7,25 @@
 #pragma GCC diagnostic ignored "-Wmisleading-indentation"
 /* As funcoes do caminho comum ficam juntas na ROM, para uma nao expulsar a outra do cache de instrucoes (16 KB): QUENTE para poligonos, FIGURA para figuras.
  * Espalhadas, um triangulo custa mais que o dobro */
-#define QUENTE __attribute__((noinline, section(".text.tela64_a")))
+#define QUENTE __attribute__((noinline))      /* cada uma na sua secao: ordem/ordem.py escolhe o lugar */
 #define FIGURA __attribute__((noinline, section(".text.tela64_b")))
 /* o SDK preenche toda variavel local com um padrao (-ftrivial-auto-var-init); nos vetores do caminho quente isso custa mais que a propria conta */
 #define SOLTO __attribute__((uninitialized))
 #define COLD __attribute__((noinline))
+/* contagem para medir (make com -DTELA64_CONTA): triangulos, cargas de TMEM, bytes de copia, retalhos, pontos recebidos, envios da lista */
+#ifdef TELA64_CONTA
+uint32_t tela64_conta[8];
+#define CT(i, n) (tela64_conta[i] += (n))
+#else
+#define CT(i, n) ((void)0)
+#endif
 /* ------------------------------------------------------------------ memoria de texturas */
 static uint16_t texmem[512][1024] __attribute__((aligned(64)));
 
 enum { F_RAW = 0, F_CI4 = 1, F_CI8 = 2, F_MIX = 3, F_RDP = 4 };      /* F_RDP: pintada pelo proprio RDP, ja na cor do N64 (desenho fora da tela) */
 #define CB 4                         /* celula = 16 palavras (32 bytes) de uma linha: texturas de 4 e 8 bits vizinhas nao dividem celula */
 #define CM 63
-static uint8_t  s_cfmt[512][64];     /* formato de cada celula */
+static uint8_t  s_cfmt[512][64] __attribute__((aligned(8)));     /* formato de cada celula */
 static uint16_t s_cgen[512][16];     /* muda a cada gravacao da celula (valida paletas e copias) */
 static uint32_t s_ready[2][16][64];  /* por bloco de 32 linhas: linhas ja em CI4 [0] / CI8 [1] (bit 31 = primeira) */
 static uint32_t s_bser[16][64];       /* numero de ordem da ultima gravacao no bloco (valida as copias guardadas) */
@@ -38,6 +45,10 @@ static inline uint64_t rev8(uint64_t v) {
     return ((v >> 8) & 0x00FF00FF00FF00FFull) | ((v & 0x00FF00FF00FF00FFull) << 8);
 }
 
+/* imagem que o RSP ainda esta gravando (rsp_tela64.S): quem for ler ou escrever aquele pedaco da memoria de video espera antes */
+static rspq_syncpoint_t s_rsp_sinc; static int s_rsp_r[4]; static bool s_rsp_voa;
+static COLD void rsp_espera(void) { s_rsp_voa = false; rspq_syncpoint_wait(s_rsp_sinc); }
+#define RSP_LIVRE(x0, y0, x1, y1) do { if (__builtin_expect(s_rsp_voa, 0) && (x0) < s_rsp_r[2] && (x1) > s_rsp_r[0] && (y0) < s_rsp_r[3] && (y1) > s_rsp_r[1]) rsp_espera(); } while (0)
 static int s_rok[4] = {-1};
 static void cell_convert(int row, int col, int to) {
     s_texstamp++;
@@ -64,20 +75,26 @@ static void list_flush(void);
 static bool s_bulk;                   /* carga grande (tela nova): fica parada, pode ser lida direto */
 static void cells_to_raw(int x, int y, int w, int h, bool write) {
     if (w <= 0 || h <= 0) return;
+    RSP_LIVRE(x, y, x + w, y + h);
     int c0 = x >> CB, c1 = (x + w - 1) >> CB;
     bool waited = false;
     if (write) s_gen++, s_texstamp++;
-    for (int c = c0; c <= c1; c++) {
-        for (int r = y; r < y + h; r++) {
-            int row = r & 511, col = c & CM;
-            if (s_cfmt[row][col] != F_RAW) {
-                if (!waited) { list_flush(); rspq_wait(); waited = true; }     /* o RDP pode estar lendo esta celula */
-                cell_convert(row, col, F_RAW);
+    for (int r = y; r < y + h; r++) {                                /* linha a linha, 4 celulas por conferida: quase sempre ja estao como o jogo gravou */
+        int row = r & 511; const uint8_t *f = s_cfmt[row]; uint16_t *g = s_cgen[row];
+        for (int c = c0; c <= c1;) {
+            int col = c & CM;
+            if (!(col & 3) && c + 3 <= c1 && !*(const uint32_t __attribute__((may_alias)) *)(f + col)) c += 4;      /* F_RAW = 0 */
+            else {
+                if (f[col] != F_RAW) {
+                    if (!waited) { list_flush(); rspq_wait(); waited = true; }     /* o RDP pode estar lendo esta celula */
+                    cell_convert(row, col, F_RAW);
+                }
+                c++;
             }
-            if (write) s_cgen[row][col >> 2] = s_gen;
+            if (write) g[col >> 2] = s_gen;
         }
-        if (write) for (int b = y >> 5; b <= (y + h - 1) >> 5; b++) { s_bwrite[b & 15][c & CM] = s_frame - (s_bulk ? 32 : 0); s_bser[b & 15][c & CM] = s_texstamp; }
     }
+    if (write) for (int c = c0; c <= c1; c++) for (int b = y >> 5; b <= (y + h - 1) >> 5; b++) { s_bwrite[b & 15][c & CM] = s_frame - (s_bulk ? 32 : 0); s_bser[b & 15][c & CM] = s_texstamp; }
 }
 static void gfx_tex_write_begin(int x, int y, int w, int h) { cells_to_raw(x, y, w, h, true); }
 static void gfx_tex_read_begin(int x, int y, int w, int h) { cells_to_raw(x, y, w, h, false); }
@@ -118,7 +135,7 @@ static bool __attribute__((noinline)) tex_convert(int want, int c0, int c1, int 
         uint32_t m = row_mask(b, y, h) & ~s_ready[want - 1][b & 15][c & CM];
         if (m && (s_frame - s_bwrite[b & 15][c & CM] < DYN_FRAMES || in_use(want == F_CI4 ? F_CI8 : F_CI4, b, c, m))) return false;
     }
-    for (int c = c0; c <= c1; c++) for (int r = y; r < y + h; r++) if (s_cfmt[r & 511][c & CM] != want) cell_convert(r & 511, c & CM, want);
+    RSP_LIVRE(c0 << CB, y, (c1 + 1) << CB, y + h); for (int c = c0; c <= c1; c++) for (int r = y; r < y + h; r++) if (s_cfmt[r & 511][c & CM] != want) cell_convert(r & 511, c & CM, want);
     for (int b = y >> 5; b <= (y + h - 1) >> 5; b++) for (int c = c0; c <= c1; c++) mark_use(want, b, c, row_mask(b, y, h));
     return true;
 }
@@ -136,8 +153,13 @@ static inline bool tex_direct(int want, int hx, int n, int y, int h) {
 #define NFRAMES   2
 #define LIST_SIZE (72 * 1024 + 2688)      /* as tres listas caem em partes diferentes do cache de dados (8 KB): a copia nao se atropela */
 #define ARENA_SIZE (64 * 1024)
-static uint8_t s_list[NFRAMES][LIST_SIZE] __attribute__((aligned(64)));
-static uint8_t s_arena[NFRAMES][ARENA_SIZE] __attribute__((aligned(64)));
+/* fora do .bss: durante um filme esta memoria vai para o decodificador (tela64_solta) */
+static uint8_t *s_list[NFRAMES], *s_arena[NFRAMES];
+static COLD void listas_pega(void) {                                             /* em pedacos, e depois das telas: assim cabe tambem na memoria picada que o filme deixa */
+    if (s_list[0]) return;
+    for (int i = 0; i < NFRAMES; i++) { s_list[i] = memalign(64, LIST_SIZE); assertf(s_list[i], "tela64: sem memoria para as listas de desenho"); data_cache_hit_writeback_invalidate(s_list[i], LIST_SIZE); }
+    for (int i = 0; i < NFRAMES; i++) { s_arena[i] = memalign(64, ARENA_SIZE); assertf(s_arena[i], "tela64: sem memoria para as listas de desenho"); data_cache_hit_writeback_invalidate(s_arena[i], ARENA_SIZE); }
+}
 static rspq_syncpoint_t s_sync[NFRAMES];
 static int s_fi = 0;
 static uint32_t s_arena_pos = 0;
@@ -203,13 +225,16 @@ static int s_ln;                          /* linha da textura no ladrilho de car
 static bool s_suja;                       /* ha textura gravada ainda no cache da CPU */
 static void list_submit(void) {
     if (s_w == s_wstart) return;
+    CT(6, 1);
     W2(OP(C_SYNC_PIPE), 0); W2(OP(C_SYNC_TILE), 0); W2(OP(C_SYNC_LOAD), 0);
     if (s_suja) { s_suja = false; data_cache_writeback_invalidate_all(); } else data_cache_hit_writeback(s_wstart, (uint32_t)((uint8_t *)s_w - (uint8_t *)s_wstart));
     rdpq_exec(s_wstart, (int)((uint8_t *)s_w - (uint8_t *)s_wstart));
     s_wstart = s_w;
 }
+/* trecho em que os poligonos vao direto ao RSP (rsp_poli64.S), sem passar por esta lista. room() e list_flush() saem dele */
+static bool s_inrsp; static void rsp_sai(void);
 /* textura regravada no meio do quadro: o que ja foi desenhado com ela precisa sair antes (e o quadro nao pode ser repetido) */
-static void list_flush(void) { if (s_w) list_submit(); }
+static void list_flush(void) { if (s_w) { if (s_inrsp) rsp_sai(); list_submit(); } }
 static void rdp_state_begin(void) {
     s_st_mode = s_st_comb = s_st_line = s_st_fog = -1; s_st_prim = 0; s_img = -1; s_tm.w = 0; s_ln = -1;
     W2(OP(C_SYNC_PIPE), 0); W2(OP(C_SYNC_TILE), 0); W2(OP(C_SYNC_LOAD), 0);
@@ -221,12 +246,13 @@ static void rdp_state_begin(void) {
 /* sem espaco na lista ou na area de copias: manda o que ha, espera e recomeca */
 static uint32_t s_arena_ep;           /* a area de copias recomecou: as copias anteriores do quadro nao valem mais */
 static COLD void frame_overflow(void) {
+    if (s_inrsp) rsp_sai();
     s_arena_ep++;
     list_submit(); rspq_wait();
     s_w = s_wstart = (uint32_t *)s_list[s_fi]; s_wready = (uint8_t *)s_w; s_arena_pos = 0;
     list_reserve(512); rdp_state_begin();
 }
-static inline void room(void) { if (__builtin_expect(s_w > s_wend, 0)) frame_overflow(); list_reserve(512); }
+static inline void room(void) { if (__builtin_expect(s_w > s_wend, 0)) frame_overflow(); list_reserve(512); if (__builtin_expect(s_inrsp, 0)) rsp_sai(); }
 static uint8_t *arena_alloc(uint32_t size) {
     size = (size + 15) & ~15u;
     if (s_arena_pos + size > ARENA_SIZE) frame_overflow();
@@ -285,7 +311,7 @@ static inline uint16_t col5551(uint16_t c) {
 }
 /* palavra como o jogo a gravou, sem mexer no formato da celula (a paleta pode dividir a celula com uma textura em uso) */
 static inline uint16_t word_raw(int y, int x) {
-    uint16_t c = texmem[y][x]; int f = s_cfmt[y][x >> CB];
+    RSP_LIVRE(x, y, x + 1, y + 1); uint16_t c = texmem[y][x]; int f = s_cfmt[y][x >> CB];
     if (f == F_CI8) return __builtin_bswap16(c);
     if (f == F_RDP) return c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00);
     if (f == F_CI4) return (uint16_t)((c << 12) | ((c & 0x00F0) << 4) | ((c & 0x0F00) >> 4) | (c >> 12));
@@ -382,6 +408,11 @@ static QUENTE void tex_pick(int depth, int w, int h, int *tw, int *th) {
 typedef struct { uint16_t tp; uint8_t u, v; uint16_t w, h; uint32_t frame; uint16_t gen; uint8_t *p; uint32_t ep; } StageEnt;
 static StageEnt s_stage[64];
 
+/* 4 pontos de 15 bits do PS1 para os 4 do RDP: o mesmo que col5551 em cada um, e zero continua transparente */
+static inline uint64_t cor4(uint64_t v) {
+    uint64_t um = ((((v & 0x7FFF7FFF7FFF7FFFull) + 0x7FFF7FFF7FFF7FFFull) | v) >> 15) & 0x0001000100010001ull;
+    return (v & 0x001F001F001F001Full) << 11 | (v & 0x03E003E003E003E0ull) << 1 | (v & 0x7C007C007C007C00ull) >> 9 | um;
+}
 static COLD uint8_t *stage_copy(int depth, int tp, int hx, int n, int y, int h, int rb, int u, int v, int w) {
     uint16_t gen = s_cgen[y & 511][(hx >> 6) & 15] + s_cgen[(y + h - 1) & 511][((hx + n - 1) >> 6) & 15] * 3;
     StageEnt *e = &s_stage[(u + v * 7 + tp * 13) & 63];
@@ -399,7 +430,7 @@ static COLD uint8_t *stage_copy(int depth, int tp, int hx, int n, int y, int h, 
     uint8_t *buf;
     if (ks >= 0) { buf = kmem[ks]; keep[ks].tp = tp; keep[ks].hx = hx; keep[ks].n = n; keep[ks].y = y; keep[ks].h = h; keep[ks].rb = rb; keep[ks].depth = depth; keep[ks].made = keep[ks].used = s_frame; keep[ks].ser = s_texstamp; }
     else buf = arena_alloc(rb * h);
-    int want = depth == 0 ? F_CI4 : depth == 1 ? F_CI8 : F_RAW, dn = rb / 2;
+    RSP_LIVRE(hx, y, hx + rb / 2, y + h); CT(2, rb * h); int want = depth == 0 ? F_CI4 : depth == 1 ? F_CI8 : F_RAW, dn = rb / 2;
     if (depth < 2 && hx + dn <= 1024) {                          /* caso comum: de como o jogo gravou para o formato do RDP, 4 palavras por vez */
         bool raw = true; for (int r = 0; r < h && raw; r++) for (int c = hx >> CB; c <= (hx + dn - 1) >> CB; c++) if (s_cfmt[(y + r) & 511][c & CM] != F_RAW) { raw = false; break; }
         if (raw) {
@@ -412,6 +443,14 @@ static COLD uint8_t *stage_copy(int depth, int tp, int hx, int n, int y, int h, 
     }
     for (int r = 0; r < h; r++) {
         int row = (y + r) & 511; const uint16_t *s = texmem[row]; uint16_t *d = (uint16_t *)(buf + r * rb);
+        if (depth >= 2 && hx + dn <= 1024) {                     /* 16 bits, 4 pontos por vez */
+            bool raw = true; for (int c = hx >> CB; c <= (hx + dn - 1) >> CB; c++) if (s_cfmt[row][c] == F_RDP || s_cfmt[row][c] != F_RAW) { raw = false; break; }
+            if (raw) {
+                const uint16_t *q = s + hx; uint64_t *o = (uint64_t *)d;
+                for (int i = 0; i < dn; i += 4, q += 4) { uint64_t v; asm("ldl %0, 0(%1); ldr %0, 7(%1)" : "=&r"(v) : "r"(q)); *o++ = cor4(v); }
+                continue;
+            }
+        }
         for (int i = 0; i < dn; i++) {
             int x = (hx + i) & 1023; uint16_t c = s[x]; int f = s_cfmt[row][x >> CB];
             if (depth >= 2) { c = word_raw(row, x); d[i] = c ? col5551(c) : 0; continue; }
@@ -459,7 +498,7 @@ static QUENTE int tex_bind(int tpage, int u, int v, int w, int h, int pal) {
         int hx = ((tpage & 15) << 6) + (u >> sh), y = ((tpage & 16) << 4) + v;
         int n = (w + su + (1 << sh) - 1) >> sh;             /* palavras por linha */
         int want = depth == 0 ? F_CI4 : F_CI8;
-        W2(OP(C_SYNC_LOAD), 0); W2(OP(C_SYNC_TILE), 0);
+        CT(1, 1); W2(OP(C_SYNC_LOAD), 0); W2(OP(C_SYNC_TILE), 0);
         if (depth == 2 && !s_naotela && tex_tela(hx, y, w, h, line)) ;
         else if (depth < 2 && hx + n <= 1024 && tex_direct(want, hx, n, y, h)) {
             set_image(0, texmem, 1024);
@@ -547,7 +586,7 @@ static QUENTE void emit_tri(const TVtx *a, const TVtx *b, const TVtx *c, int kin
     int Y1 = pisoi(a->y * 4), Y2 = pisoi(b->y * 4), Y3 = pisoi(c->y * 4); float y1 = Y1 * 0.25f, y2 = Y2 * 0.25f, y3 = Y3 * 0.25f;
     float hx = c->x - a->x, hy = y3 - y1, mx = b->x - a->x, my = y2 - y1, lx = c->x - b->x, ly = y3 - y2;
     float nz = hx * my - hy * mx;
-    if (fabsf(nz) < 0.05f || hy <= 0) return;
+    CT(0, 1); if (fabsf(nz) < 0.05f || hy <= 0) return;
     float af = -1.0f / nz, ish = hx / hy, ism = my > 0 ? mx / my : 0, isl = ly > 0 ? lx / ly : 0;
     float fy = (Y1 & 3) * -0.25f;
     room();
@@ -630,7 +669,7 @@ static QUENTE void draw_tex_tri(const TVtx *a, const TVtx *b, const TVtx *c, int
         return;
     }
     int nu = (w + mw - 1) / mw, nv = (h + mh - 1) / mh;
-    for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
+    CT(4, nu * nv); for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
         int x0 = tu + i * mw, y0 = tv + j * mh, ww = w - i * mw < mw ? w - i * mw : mw, hh = h - j * mh < mh ? h - j * mh : mh;
         SOLTO TVtx p[12], q[12]; p[0] = *a; p[1] = *b; p[2] = *c;
         int n = tv_clip(p, 3, q, 0, x0, 1);
@@ -935,6 +974,173 @@ static inline void vt(TVtx *t, uint32_t c, uint32_t xy, int tex) {      /* tex: 
     int r = c >> 24, g = c >> 16 & 255, b = c >> 8 & 255; if (tex) { r = r * 255 / tex; g = g * 255 / tex; b = b * 255 / tex; }
     t->x = X(xy); t->y = Y(xy); t->r = r; t->g = g; t->b = b; t->a = 255;
 }
+
+/* ------------------------------------------------------------------ poligonos pelo RSP (rsp_poli64.S) */
+/* O poligono opaco com textura de 4 ou 8 bits (ate 64x64) ou sem textura vai como veio na lista: a CPU so confere textura e paleta. O resto (mistura,
+ * luz acima de 128, janela de textura, desenho fora da tela) segue pelo caminho da CPU, na mesma ordem */
+#ifndef TELA64_SEM_RSP
+#ifdef TELA64_PALAVRAS
+DEFINE_RSP_UCODE(rsp_pac64);              /* a memoria do jogo esta na ordem do PS1: o RSP busca os pacotes sozinho (rapido) */
+#define rsp_poli64 rsp_pac64
+#else
+DEFINE_RSP_UCODE(rsp_poli64);
+#endif
+#endif
+static uint32_t s_ovl; enum { P_DESL = 0, P_F4 = 3, P_RESYNC = 4, P_FIM = 6, P_FT4 = 7, P_PAC = 7, P_GT3 = 8, P_GT4 = 9, P_TEX8 = 10, P_G4 = 11 };
+static struct { uint32_t tp; uint16_t *pal; int u0, v0, u1, v1; } s_t8;      /* textura de 8 bits presa no RSP */
+static int s_rliso, s_rofx, s_rofy; static uint32_t s_rstamp;
+static COLD void rsp_entra(void) {
+    list_submit(); s_inrsp = true;
+    rdpq_set_scissor(s_scx0, s_scy0, s_scx1, s_scy1);                        /* a troca de modo do rdpq repoe a janela que ele conhece */
+    rdpq_set_other_modes_raw(s_som[B_OPAQUE][1]); rdpq_set_combiner_raw(s_cc[K_TEXSHADE]);
+    rdpq_set_tile(TILE6, FMT_RGBA16, 0, 32, NULL); rdpq_set_tile(TILE0, FMT_CI4, 0, 32, NULL); rdpq_set_tile_size(TILE0, 0, 0, 256, 256);
+    rspq_write(s_ovl, P_RESYNC, 1, PhysicalAddr(s_palmem), PhysicalAddr(texmem), 0);
+    s_rofx = 0x7FFF; s_t8.pal = NULL; s_rliso = 0; s_rstamp = s_texstamp;
+}
+static COLD void rsp_sai(void) {
+    s_inrsp = false; rspq_write(s_ovl, P_FIM);
+    list_reserve(512); rdp_state_begin(); for (int i = 0; i < 16; i++) s_tlut[i].mem = NULL; s_tlut256 = NULL;
+}
+static inline uint32_t dobra(uint32_t c) { c >>= 8; uint32_t t = c & 0x808080; return ((c & 0x7F7F7F) << 1) | (t - (t >> 7)) | t; }      /* 128 do PS1 = 1,0 */
+static inline void rsp_pronto(void) {
+    if (__builtin_expect(s_suja, 0)) { s_suja = false; data_cache_writeback_invalidate_all(); }
+    if (!s_inrsp) rsp_entra();
+    if (s_rofx != s_ofx || s_rofy != s_ofy) { s_rofx = s_ofx; s_rofy = s_ofy; rspq_write(s_ovl, P_DESL, 0, (uint32_t)s_ofx << 16 | (s_ofy & 0xFFFF)); }
+}
+/* w: pacote ja na ordem do kit. false = a CPU desenha */
+/* textura e paleta ja conferidas neste quadro, em quadradinhos de 16x16: os poligonos vizinhos de um modelo usam as mesmas e pulam a conferencia.
+ * O que um quadro usou (vel) e conferido de uma vez no primeiro poligono do quadro seguinte com a mesma pagina e paleta */
+typedef struct { uint32_t k; uint16_t *p8; uint32_t key; bool stp, visto; uint16_t cel[16], vel[16]; } Ficha;
+#define NFIC 32
+static Ficha s_fic[NFIC]; static uint32_t s_ficv[4];
+static COLD void ficha_limpa(void) {
+    for (int i = 0; i < NFIC; i++) { Ficha *f = &s_fic[i]; if (!f->k) continue; for (int r = 0; r < 16; r++) f->vel[r] |= f->cel[r], f->cel[r] = 0; f->visto = false; }
+    s_ficv[0] = s_texstamp; s_ficv[1] = s_frame; s_ficv[2] = s_arena_ep; s_ficv[3] = s_tom;
+}
+static COLD bool ficha_pal(Ficha *f, int d8, uint16_t clut) {
+    if (d8) { f->p8 = pal256_get(clut, 0); f->key = 0; f->stp = s_p256k[s_p256u].stp; }
+    else { if (s_palnext >= PAL_MEM - 1) return false; PalEnt *e = pal_get(clut, 0); f->p8 = NULL; f->stp = e->has_stp; f->key = (uint32_t)(e->mem - s_palmem[0]) / 16 + 1; }
+    return true;
+}
+/* os quadradinhos do quadro passado continuam no formato certo? */
+static COLD void ficha_volta(Ficha *f, int d8, int tp) {
+    int want = d8 ? F_CI8 : F_CI4, larg = d8 ? 2 : 4, c0 = ((tp & 15) << 6) >> CB, b0 = (tp & 16) >> 1; f->visto = true;
+    for (int b = 0; b < 8; b++) {
+        uint32_t a = f->vel[b * 2], z = f->vel[b * 2 + 1]; if (!(a | z)) continue;
+        for (int c = 0; c < 16 / larg; c++) {
+            uint32_t q = ((1 << larg) - 1) << (c * larg), m = (a & q ? 0xFFFF0000u : 0) | (z & q ? 0xFFFFu : 0); if (!m) continue;
+            if (c0 + c > CM || m & ~s_ready[want - 1][(b0 + b) & 15][c0 + c]) { a &= ~q; z &= ~q; } else mark_use(want, b0 + b, c0 + c, m);
+        }
+        f->cel[b * 2] = a; f->cel[b * 2 + 1] = z;
+    }
+    memset(f->vel, 0, sizeof f->vel);
+}
+static COLD Ficha *ficha_poe(Ficha *f, uint32_t k, int d8, int tp, int u0, int v0, int u1, int v1) {
+    int hx = ((tp & 15) << 6) + (u0 >> (2 - d8)), nw = (u1 >> (2 - d8)) - (u0 >> (2 - d8)) + 1, y = ((tp & 16) << 4) + v0; if (hx + nw > 1024) return NULL;
+    if (f->k != k) { f->k = k; memset(f->cel, 0, sizeof f->cel); memset(f->vel, 0, sizeof f->vel); f->visto = true; if (!ficha_pal(f, d8, k)) { f->k = 0; return NULL; } }
+    else if (!f->visto) {
+        if (!ficha_pal(f, d8, k)) { f->k = 0; return NULL; }
+        ficha_volta(f, d8, tp); uint32_t cm = (2 << (u1 >> 4)) - (1 << (u0 >> 4)); for (int r = v0 >> 4; r <= v1 >> 4; r++) cm &= f->cel[r]; if (cm == (2u << (u1 >> 4)) - (1u << (u0 >> 4))) return f;
+    }
+    if (!tex_direct(d8 ? F_CI8 : F_CI4, hx, nw, y, v1 - v0 + 1)) return NULL;
+    /* o que faltar dos quadradinhos em volta e convertido junto, se ninguem mais usa aquilo noutro formato */
+    u0 &= ~15; v0 &= ~15; u1 |= 15; v1 |= 15; hx = ((tp & 15) << 6) + (u0 >> (2 - d8)); nw = (u1 - u0 + 1) >> (2 - d8); y = ((tp & 16) << 4) + v0;
+    if (hx + nw <= 1024 && tex_direct(d8 ? F_CI8 : F_CI4, hx, nw, y, v1 - v0 + 1)) for (int r = v0 >> 4; r <= v1 >> 4; r++) f->cel[r] |= (2 << (u1 >> 4)) - (1 << (u0 >> 4));
+    return f;
+}
+#ifdef TELA64_PALAVRAS
+/* pacotes que o RSP ainda vai buscar na lista do jogo: ele so pode mexer nela depois de DrawSync, como no PS1 */
+static rspq_syncpoint_t s_pac_sinc; static bool s_pac_voa, s_pac_novo; bool tela64_copia;
+static COLD void pac_espera(void) { s_pac_voa = false; rspq_syncpoint_wait(s_pac_sinc); }
+static COLD void tex8_prende(uint16_t *p8, int tp, int u0, int v0, int u1, int v1) {
+    CT(1, 1); int vh = v1 - v0, a = u0 & ~1, l = (u1 - a + 8) >> 3, X8 = ((tp & 15) << 6) + (a >> 1), N = l * 4, y = ((tp & 16) << 4) + v0; if (X8 + N > 1024) N = 1024 - X8;
+    s_t8.pal = p8; s_t8.tp = tp; s_t8.u0 = a; s_t8.v0 = v0; s_t8.u1 = u1; s_t8.v1 = v1;
+    rspq_write(s_ovl, P_TEX8, 0, PhysicalAddr(p8), (uint32_t)a << 16 | v0, 0x35100000u | l << 9, 0x34000000u | X8 << 14 | y << 2, 0x06000000u | (X8 + N - 1) << 14 | (y + vh) << 2, 0x35480000u | l << 9);
+}
+static COLD const uint32_t *pac_copia(const uint32_t *s) { uint32_t *d = (uint32_t *)arena_alloc(52); memcpy(d, s, 52); return d; }
+/* o caminho de quase todo poligono: confere luz, textura e paleta e manda quatro palavras. false = tem mistura, luz acima de 128, janela...: segue em poli() */
+static QUENTE bool rapido(const uint32_t *s) {
+    uint32_t w0 = s[0], c = w0 >> 24, g = c >> 4 & 1, q = c >> 3 & 1, tx = c >> 2 & 1, semi = c >> 1 & 1, raw = c & 1; const uint32_t *p = s + 1;
+    if (__builtin_expect(!s_ovl || s_soma || s_alvo || s_jan, 0)) return false;
+    uint32_t fl = q | g << 1 | tx << 2 | raw << 3, pk = 0, lim = 0;
+    if (tx) {
+        uint32_t st = 2 + g, t0 = p[1], t1 = p[1 + st], t2 = p[1 + 2 * st], t3 = q ? p[1 + 3 * st] : t2; int tp = t1 >> 16 & 0x9FF, d8 = tp >> 7 & 3; tp = s_tpage = (s_tpage & 0x600) | tp;
+        if (d8 > 1 || (semi && (tp & 0x60))) return false;
+        #define FORTE(v) (((v) & (((v) & 0x7F7F7F) + 0x7F7F7F)) & 0x808080)      /* algum canal acima de 128 */
+        if (!raw) { uint32_t m = FORTE(w0); if (g) { uint32_t a = p[2], b = p[5]; m |= FORTE(a) | FORTE(b); if (q) { a = p[8]; m |= FORTE(a); } } if (m) return false; }
+        if (q && (!g || raw)) {                                                   /* retangulo deitado: sai mais barato como retangulo do RDP */
+            uint32_t a = p[0], b = p[st], d = p[2 * st], e = p[3 * st];
+            if (!((a ^ d) & 0xFFFF) && !((b ^ e) & 0xFFFF) && !((a ^ b) >> 16) && !((d ^ e) >> 16) && !((t0 ^ t2) & 255) && !((t1 ^ t3) & 255) && !((t0 ^ t1) & 0xFF00) && !((t2 ^ t3) & 0xFF00)) return false;
+        }
+        int u0 = t0 & 255, u1 = u0, v0 = t0 >> 8 & 255, v1 = v0;
+        #define MM2(t) { int a = (t) & 255, b = (t) >> 8 & 255; if (a < u0) u0 = a; if (a > u1) u1 = a; if (b < v0) v0 = b; if (b > v1) v1 = b; }
+        MM2(t1) MM2(t2) if (q) MM2(t3)
+        int uw = u1 - u0, vh = v1 - v0; if (uw > 63 || vh > 63 || (d8 && ((uw + 1 + (u0 & 1) + 7) & ~7) * (vh + 1) > 2048)) return false;
+        if (__builtin_expect(((s_ficv[0] ^ s_texstamp) | (s_ficv[1] ^ s_frame) | (s_ficv[2] ^ s_arena_ep) | (s_ficv[3] ^ s_tom)) != 0, 0)) ficha_limpa();
+        uint32_t fk = 1u << 31 | (tp & 0x19F) << 16 | t0 >> 16, cm = (2u << (u1 >> 4)) - (1u << (u0 >> 4)), tem = 0;
+        Ficha *fi = &s_fic[(fk ^ fk >> 5 ^ fk >> 11 ^ fk >> 17) & (NFIC - 1)]; if (fi->k == fk) { tem = cm; for (int r = v0 >> 4; r <= v1 >> 4; r++) tem &= fi->cel[r]; }
+        if (__builtin_expect(tem != cm, 0) && !(fi = ficha_poe(fi, fk, d8, tp, u0, v0, u1, v1))) return false;
+        if (semi && fi->stp) return false;
+        rsp_pronto(); if (s_rliso) { rdpq_set_combiner_raw(s_cc[K_TEXSHADE]); s_rliso = 0; }
+        if (__builtin_expect(s_rstamp != s_texstamp, 0)) { s_rstamp = s_texstamp; s_t8.pal = NULL; rspq_write(s_ovl, P_RESYNC, 0, PhysicalAddr(s_palmem), PhysicalAddr(texmem), 0); }
+        pk = (tp & 0x19F) << 16 | fi->key; lim = (uint32_t)u0 << 24 | v0 << 16 | uw << 8 | vh;
+        if (d8) { pk |= 0x80000000u; if (s_t8.pal != fi->p8 || s_t8.tp != (uint32_t)tp || u0 < s_t8.u0 || v0 < s_t8.v0 || u1 > s_t8.u1 || v1 > s_t8.v1) tex8_prende(fi->p8, tp, u0, v0, u1, v1); } else s_t8.pal = NULL;
+    } else {
+        if (semi || (q && !g)) return false;
+        rsp_pronto(); if (!s_rliso) { rdpq_set_combiner_raw(s_cc[K_SHADE]); s_rliso = 1; }
+    }
+    uint32_t a = (uint32_t)s & ~15u, z = (uint32_t)s + 52; do __asm__ volatile("cache 0x19, 0(%0)" :: "r"(a)); while ((a += 16) < z);       /* o que o jogo acabou de escrever pode estar so no cache */
+    rspq_write(s_ovl, P_PAC, fl, PhysicalAddr(s), pk, lim); s_pac_novo = true; CT(3, 1); return true;
+}
+#define rsp_poli(w, g, q, semi, raw) false
+#define rsp_liso(w, g, q) false
+#else
+static QUENTE bool rsp_poli(const uint32_t *w, int g, int q, int semi, int raw) {
+    int n = 3 + q, st = 2 + g, tp = s_tpage, d8 = tp >> 7 & 3; const uint32_t *p = w + 1;
+    if (d8 > 1) return false;
+    if (!raw) { uint32_t m = 0; for (int k = 0; k < (g ? n : 1); k++) { uint32_t v = w[k * st] >> 8; m |= v & ((v & 0x7F7F7F) + 0x7F7F7F) & 0x808080; } if (m) return false; }      /* algum canto acima de 128 */
+    uint32_t t0 = p[1], t1 = p[1 + st], t2 = p[1 + 2 * st], t3 = q ? p[1 + 3 * st] : t2; int u0 = t0 >> 24, u1 = u0, v0 = t0 >> 16 & 255, v1 = v0;
+    #define MM(t) { int a = (t) >> 24, b = (t) >> 16 & 255; if (a < u0) u0 = a; if (a > u1) u1 = a; if (b < v0) v0 = b; if (b > v1) v1 = b; }
+    MM(t1) MM(t2) MM(t3)
+    int uw = u1 - u0, vh = v1 - v0; if (uw > 63 || vh > 63) return false;
+    uint16_t *p8 = NULL; uint32_t key = 0, pg = tp & 0x19F, mn = (uint32_t)u0 << 8 | v0, sz = (uint32_t)(uw ? uw : 1) << 8 | (vh ? vh : 1), fk = 1u << 31 | pg << 16 | (t0 & 0xFFFF);
+    if (d8 && ((uw + 1 + (u0 & 1) + 7) & ~7) * (vh + 1) > 2048) return false;
+    if (__builtin_expect(((s_ficv[0] ^ s_texstamp) | (s_ficv[1] ^ s_frame) | (s_ficv[2] ^ s_arena_ep) | (s_ficv[3] ^ s_tom)) != 0, 0)) ficha_limpa();
+    Ficha *fi = &s_fic[(fk ^ fk >> 5 ^ fk >> 11 ^ fk >> 17) & (NFIC - 1)]; uint32_t cm = (2u << (u1 >> 4)) - (1u << (u0 >> 4)), tem = 0; if (fi->k == fk) { tem = cm; for (int r = v0 >> 4; r <= v1 >> 4; r++) tem &= fi->cel[r]; }
+    if (__builtin_expect(tem != cm, 0) && !(fi = ficha_poe(fi, fk, d8, tp, u0, v0, u1, v1))) return false;
+    if (semi && fi->stp) return false;
+    p8 = fi->p8; key = fi->key;
+    rsp_pronto();
+    if (s_rliso) { rdpq_set_combiner_raw(s_cc[K_TEXSHADE]); s_rliso = 0; }
+    if (__builtin_expect(s_rstamp != s_texstamp, 0)) { s_rstamp = s_texstamp; s_t8.pal = NULL; rspq_write(s_ovl, P_RESYNC, 0, PhysicalAddr(s_palmem), PhysicalAddr(texmem), 0); }      /* a textura mudou: o que esta na TMEM nao vale */
+    if (d8) {
+        pg |= 0x8000;
+        if (s_t8.pal != p8 || s_t8.tp != (uint32_t)tp || u0 < s_t8.u0 || v0 < s_t8.v0 || u1 > s_t8.u1 || v1 > s_t8.v1) {
+            CT(1, 1); int a = u0 & ~1, l = (u1 - a + 8) >> 3, X8 = ((tp & 15) << 6) + (a >> 1), N = l * 4, y = ((tp & 16) << 4) + v0; if (X8 + N > 1024) N = 1024 - X8;
+            s_t8.pal = p8; s_t8.tp = tp; s_t8.u0 = a; s_t8.v0 = v0; s_t8.u1 = u1; s_t8.v1 = v1;
+            rspq_write(s_ovl, P_TEX8, 0, PhysicalAddr(p8), (uint32_t)a << 16 | v0, 0x35100000u | l << 9, 0x34000000u | X8 << 14 | y << 2, 0x06000000u | (X8 + N - 1) << 14 | (y + vh) << 2, 0x35480000u | l << 9);
+        }
+    } else s_t8.pal = NULL;
+    #define UV(t, k) (((t) & 0xFFFF0000u) | (k))
+    uint32_t c0 = raw ? 0xFFFFFF : dobra(w[0]);
+    if (!g) {
+        if (q) rspq_write(s_ovl, P_FT4, c0, p[0], UV(t0, key), p[2], UV(t1, pg), p[4], UV(t2, mn), p[6], UV(t3, sz));
+        else rspq_write(s_ovl, P_GT3, c0, p[0], UV(t0, key), (sz >> 8) << 24 | c0, p[2], UV(t1, pg), sz << 24 | c0, p[4], UV(t2, mn));
+    } else {
+        uint32_t c1 = raw ? c0 : dobra(w[3]), c2 = raw ? c0 : dobra(w[6]);
+        if (q) rspq_write(s_ovl, P_GT4, c0, p[0], UV(t0, key), c1, p[3], UV(t1, pg), c2, p[6], UV(t2, mn), raw ? c0 : dobra(w[9]), p[9], UV(t3, sz));
+        else rspq_write(s_ovl, P_GT3, c0, p[0], UV(t0, key), (sz >> 8) << 24 | c1, p[3], UV(t1, pg), sz << 24 | c2, p[6], UV(t2, mn));
+    }
+    CT(3, 1); return true;
+}
+static QUENTE bool rsp_liso(const uint32_t *w, int g, int q) {
+    rsp_pronto(); if (!s_rliso) { rdpq_set_combiner_raw(s_cc[K_SHADE]); s_rliso = 1; }
+    int st = 1 + g; const uint32_t *p = w + 1; uint32_t e = p[(2 + q) * st];
+    if (!g) rspq_write(s_ovl, P_F4, w[0] >> 8, p[0], p[1], p[2], e);
+    else rspq_write(s_ovl, P_G4, w[0] >> 8, p[0], w[2] >> 8, p[2], w[4] >> 8, p[4], w[(2 + q) * 2] >> 8, e);
+    CT(3, 1); return true;
+}
+#endif
 typedef void (*Desenha)(const uint32_t *w, int c);
 static bool soma_exata(Desenha f, const uint32_t *w, int c, int x0, int y0, int x1, int y1, int tx, int cor);
 static QUENTE void poli(const uint32_t *w, int c) {
@@ -962,11 +1168,13 @@ static QUENTE void poli(const uint32_t *w, int c) {
                 if (dx > 0 && dy > 0 && du && dv && (du < 0 ? -du : du) < dx * 31 && (dv < 0 ? -dv : dv) < dy * 31) { ret_esc(x0, y0, dx, dy, u0, v0, du, dv, tp, clut, semi, raw, R, G, B); return; }
             }
         }
+        if (s_ovl && !s_soma && !s_alvo && !s_jan && rsp_poli(w, g, q, semi, raw)) return;
         SOLTO TVtx t[4]; int m = 128; if (!igual) { for (int k = 0; k < n; k++) { uint32_t v = w[k * st]; int a = v >> 24; if ((v >> 16 & 255) > a) a = v >> 16 & 255; if ((v >> 8 & 255) > a) a = v >> 8 & 255; if (a > m) m = a; } R = G = B = m > 128 ? 128 : m; if ((tp >> 7 & 3) > 1 || ((tp >> 7 & 3) == 1 && semi && !s_soma)) m = 128; }
         s_tomluz = m > 128 ? ((semi && !s_soma && (tp & 0x60) == 0 ? m : (m * 2 + 2) / 3)) * 0x10101u : 0;
         for (int k = 0; k < n; k++) { uint32_t u = p[k * st + 1]; vt(&t[k], g ? w[k * st] : w[0], p[k * st], m); t[k].u = (u >> 24) + 0.5f; t[k].v = (u >> 16 & 255) + 0.5f; }
         tri_tex(t, n, tp, clut, semi, raw, !igual, R, G, B); return;
     }
+    if (s_ovl && !semi && !s_soma && !s_alvo && !(igual && q) && rsp_liso(w, g, q)) return;
     room();
     if (igual && q) {
         uint32_t a = p[0], b = p[st], d = p[2 * st], e = p[3 * st];
@@ -1078,9 +1286,16 @@ static int area_nova(const Ret *r) {                                            
     for (int i = 0; i < s_na; i++) if (s_area[i].x == r->x && s_area[i].y == r->y) { s_area[i].w = r->w; s_area[i].h = r->h; return i; }
     int i = s_na < 2 ? s_na++ : s_dn == 0; s_area[i] = (Area){ r->x, r->y, r->w, r->h, NULL }; return i;
 }
+#if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
+static bool s_pac_voa; static void pac_espera(void);
+#endif
 static COLD void quadro_abre(int ar) {
     if (s_aberto) return;
+#if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
+    if (s_pac_voa) pac_espera();                                                /* dai em diante o jogo remonta a lista do quadro passado */
+#endif
     Area *q = &s_area[ar]; if (q->w != s_wt || q->h != s_ht || !s_wa) abre_tela(q->w, q->h);
+    listas_pega();
     while (!(s_fb = display_try_get())) ocioso();
     if (s_sync[s_fi]) while (!rspq_syncpoint_check(s_sync[s_fi])) ocioso();
     s_us = 0; s_aberto = true; s_da = ar; for (int i = 0; i < 2; i++) if (s_area[i].fb == s_fb) s_area[i].fb = NULL;
@@ -1111,6 +1326,23 @@ static COLD void ambiente_aplica(void) {
     if (a->limpa) { uint32_t w[3] = { 2 << 24 | a->b << 16 | a->g << 8 | a->r, (uint32_t)a->clip.y << 16 | (a->clip.x & 0xFFFF), (uint32_t)a->clip.h << 16 | (a->clip.w & 0xFFFF) }; estados(w, 3); }
 }
 void tela64_ambiente(const Ambiente *a) { if (s_ambnovo && s_amb.limpa) ambiente_aplica(); s_amb = *a; s_ambnovo = true; }
+#ifdef TELA64_PALAVRAS
+/* lista montada por codigo traduzido (translate.py): as palavras tem o valor que tinham no PS1, e nao a ordem de campos do C do N64. Uma primitiva por vez e acertada numa area curta */
+#define P_COR(v) __builtin_bswap32(v)
+#define P_XY(v) ((v) << 16 | (v) >> 16)
+#define P_UV(v) ((uint32_t)__builtin_bswap16(v) << 16 | (v) >> 16)
+static QUENTE int palavras(const uint32_t *s, int len) {
+    int c = s[0] >> 24, k = c >> 5; if (k < 1 || k > 3) { estados(s, len); return len; }
+#ifndef TELA64_SEM_RSP
+    if (k == 1 && !s_fora && tela64_copia && rapido(pac_copia(s))) return 1 + (3 + (c >> 3 & 1)) * (1 + (c >> 2 & 1) + (c >> 4 & 1)) - (c >> 4 & 1);
+#endif
+    SOLTO uint32_t d[36]; if (len > 36) len = 36; d[0] = P_COR(s[0]);
+    if (k == 1) { int g = c >> 4 & 1, t = c >> 2 & 1, n = 3 + (c >> 3 & 1), j = 1; for (int i = 0; i < n; i++) { if (g && i) d[j] = P_COR(s[j]), j++; d[j] = P_XY(s[j]); j++; if (t) d[j] = P_UV(s[j]), j++; } }
+    else if (k == 2) { int g = c >> 4 & 1; for (int i = 1; i < len; i++) d[i] = !(g && !(i & 1)) || ((c & 8) && (s[i] & 0xF000F000) == 0x50005000) ? P_XY(s[i]) : P_COR(s[i]); }
+    else { int j = 1; d[j] = P_XY(s[j]); j++; if (c & 4) d[j] = P_UV(s[j]), j++; if (!(c & 24)) d[j] = P_XY(s[j]); }
+    return pacote(d, len);
+}
+#endif
 static QUENTE void anda(const uint32_t *p) {
     int left = 65536;
     while (--left) {
@@ -1120,17 +1352,44 @@ static QUENTE void anda(const uint32_t *p) {
 #ifdef TELA64_EXTRA                                        /* pacote proprio do projeto (tamanho 0x40): funcao que recebe as palavras dele */
             if (len == 0x40) TELA64_EXTRA(p + 1); else
 #endif
+            
+#ifdef TELA64_PALAVRAS
+            for (int i = 0; i < len;) {
+#ifndef TELA64_SEM_RSP
+                uint32_t c = p[1 + i] >> 24; if (__builtin_expect(c >> 5 == 1 && !s_fora && !tela64_copia, 1) && rapido(p + 1 + i)) { i += 1 + (3 + (c >> 3 & 1)) * (1 + (c >> 2 & 1) + (c >> 4 & 1)) - (c >> 4 & 1); continue; }
+#endif
+                i += palavras(p + 1 + i, len - i);
+            }
+        }
+#else
             if (len & TELA64_ESTADO) estados(p + 1, len & 0x7F); else for (int i = 0; i < len;) i += pacote(p + 1 + i, len - i); }
+#endif
         if (next == 0xFFFFFF) break;
         p = (const uint32_t *)(next | 0x80000000u);
     }
 }
-void tela64_lista(const uint32_t *ot) { if (!s_na && !s_ambnovo) { s_amb = (Ambiente){ .clip = { 0, 0, 320, 240 } }; s_ambnovo = true; } ambiente_aplica(); if (!s_aberto) { s_ambnovo = true; bool l = s_amb.limpa; s_amb.limpa = false; ambiente_aplica(); s_amb.limpa = l; } ocioso(); uint32_t t = TICKS_READ(); anda(ot); s_us += TICKS_READ() - t; }
-void tela64_mostra(const Ret *d) { quadro_fecha(); if (d->w && d->h) s_dn = area_nova(d); }
+void tela64_lista(const uint32_t *ot) { if (!s_na && !s_ambnovo) { s_amb = (Ambiente){ .clip = { 0, 0, 320, 240 } }; s_ambnovo = true; } ambiente_aplica(); if (!s_aberto) { s_ambnovo = true; bool l = s_amb.limpa; s_amb.limpa = false; ambiente_aplica(); s_amb.limpa = l; } ocioso(); uint32_t t = TICKS_READ(); anda(ot); s_us += TICKS_READ() - t;
+#if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
+    if (s_pac_novo) { s_pac_novo = false; s_pac_sinc = rspq_syncpoint_new(); rspq_flush(); s_pac_voa = true; }
+#endif
+}
+/* o jogo confirma a tela que ja estava no ar enquanto monta a outra: o quadro em montagem ainda nao e para ver (ele vai redesenhar por cima; acontece em troca de camera) */
+void tela64_mostra(const Ret *d) {
+    if (s_aberto && s_dn >= 0 && s_da != s_dn && d->w && s_area[s_dn].fb && s_area[s_dn].x == d->x && s_area[s_dn].y == d->y) return;
+    quadro_fecha(); if (d->w && d->h) s_dn = area_nova(d);
+}
 void tela64_vsync(void) { if (s_aberto && s_da == s_dn) quadro_fecha(); }
+/* larga a tela para outro modulo usar (filme). O proximo desenho abre tudo de novo */
+void tela64_solta(void) { quadro_fecha(); rspq_wait(); if (s_wa) display_close(); s_wa = s_ha = s_wt = s_ht = 0; free(s_rasc); s_rasc = NULL; for (int i = 0; i < NFRAMES; i++) { free(s_list[i]); free(s_arena[i]); s_list[i] = s_arena[i] = NULL; } for (int i = 0; i < 2; i++) s_area[i].fb = NULL; s_sync[0] = s_sync[1] = 0; }
+bool tela64_aberta(void) { return s_aberto; }
+bool tela64_e_tela(const Ret *r) { return area_de(r->x, r->y, r->w, r->h) >= 0; }
 void tela64_apaga(bool a) { s_apaga = a; }
 void tela64_conserva(bool a) { s_conserva = a; }
-void tela64_espera(void) { if (!s_aberto) rspq_wait(); }
+void tela64_espera(void) {
+#if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
+    if (s_pac_voa) pac_espera();
+#endif
+    if (s_rsp_voa) rsp_espera(); if (!s_aberto) rspq_wait(); }
 
 /* ------------------------------------------------------------------ memoria de video (1024x512, na organizacao que o jogo espera) */
 /* a regiao esta numa tela: devolve a imagem ja terminada e tira o canto dela de r */
@@ -1140,20 +1399,54 @@ static COLD const uint16_t *le_tela(Ret *r, int *passo) {
     if (s_aberto) list_flush(); rspq_wait(); r->x -= q->x; r->y -= q->y; *passo = f->stride / 2; return UncachedAddr(f->buffer);
 }
 /* gravou por cima de uma tela: o RDP pinta o mesmo pedaco nela */
+static const Ret *s_origem;                             /* a cor vem de outra tela ou de outro canto da mesma: o RDP copia sozinho */
 static COLD void pinta_tela(const Ret *r, bool cor, uint8_t cr, uint8_t cg, uint8_t cb) {
     int ar = area_de(r->x, r->y, 1, 1); if (ar < 0 || (s_aberto && ar != s_da)) return;
     bool abriu = !s_aberto; if (abriu) { bool a = s_ambnovo; s_ambnovo = false; quadro_abre(ar); s_ambnovo = a; } room(); alvo(false);
     int c[4] = { s_scx0, s_scy0, s_scx1, s_scy1 }, x0 = r->x - s_bx, y0 = r->y - s_by; bool fora = s_fora; s_scx0 = s_scy0 = 0; s_scx1 = s_wt; s_scy1 = s_ht; s_fora = false; W2(OP(C_SCISSOR), (s_wt << 14) | (s_ht << 2));
     set_blend(0, 0, 0); set_comb(K_FLAT); set_prim(cor ? (uint32_t)cr << 16 | cg << 8 | cb : 0); emit_fill(x0, y0, x0 + r->w, y0 + r->h);
-    if (!cor) for (int y = r->y; y < r->y + r->h;) { int h = 256 - (y & 255); if (h > r->y + r->h - y) h = r->y + r->h - y; for (int x = r->x; x < r->x + r->w;) { int w = 128 - (x & 63), tp = 0x100 | (x >> 6 & 15) | (y >> 8 & 1) << 4; if (w > r->x + r->w - x) w = r->x + r->w - x; s_naotela = true; ret_tex(x - s_bx, y - s_by, w, h, x & 63, y & 255, 1, 1, tp, 0, 0, 1, 128, 128, 128); s_naotela = false; x += w; } y += h; }
+    if (!cor && !s_origem) for (int y = r->y; y < r->y + r->h;) { int h = 256 - (y & 255); if (h > r->y + r->h - y) h = r->y + r->h - y; for (int x = r->x; x < r->x + r->w;) { int w = 128 - (x & 63), tp = 0x100 | (x >> 6 & 15) | (y >> 8 & 1) << 4; if (w > r->x + r->w - x) w = r->x + r->w - x; s_naotela = true; ret_tex(x - s_bx, y - s_by, w, h, x & 63, y & 255, 1, 1, tp, 0, 0, 1, 128, 128, 128); s_naotela = false; x += w; } y += h; }
+    if (s_origem) { int ox = s_origem->x, oy = s_origem->y; for (int y = 0; y < r->h;) { int h = 256 - ((oy + y) & 255); if (h > r->h - y) h = r->h - y; for (int x = 0; x < r->w;) { int sx = ox + x, sy = oy + y, w = 128 - (sx & 63); if (w > r->w - x) w = r->w - x; ret_tex(x0 + x, y0 + y, w, h, sx & 63, sy & 255, 1, 1, 0x100 | (sx >> 6 & 15) | (sy >> 8 & 1) << 4, 0, 0, 1, 128, 128, 128); x += w; } y += h; } }
     s_scx0 = c[0]; s_scy0 = c[1]; s_scx1 = c[2]; s_scy1 = c[3]; s_fora = fora; room(); W2(OP(C_SCISSOR) | (c[0] << 14) | (c[1] << 2), (c[2] << 14) | (c[3] << 2));
 }
-void tela64_carrega(const Ret *r, const void *sp, TmModo m) {
+/* imagem que cai inteira dentro de uma tela: o RSP converte e grava, direto na tela em montagem */
+DEFINE_RSP_UCODE(rsp_tela64);
+static bool carrega_rsp(const Ret *r, const void *sp, TmModo m) {
+    static uint32_t id; int x = r->x, y = r->y, w = r->w, h = r->h;
+    if (m == TM_DISCO || w * h < 2048 || w > 512 || (w | x) & 7 || (uintptr_t)sp & 1 || x < 0 || y < 0 || x + w > 1024 || y + h > 512) return false;
+    int ar = area_de(x, y, w, h); if (ar < 0 || (s_aberto && ar != s_da) || y + h > s_area[ar].y + s_area[ar].h || (x - s_area[ar].x) & 3) return false;
+    if (!s_aberto) { bool a = s_ambnovo; s_ambnovo = false; quadro_abre(ar); s_ambnovo = a; }
+    if (!id) id = rspq_overlay_register(&rsp_tela64);
+    s_bulk = w * h >= 4096; gfx_tex_write_begin(x, y, w, h); s_bulk = false; CT(7, w * h);
+    room(); list_flush(); data_cache_writeback_invalidate_all(); s_suja = false;
+    rdpq_fence();                                                               /* o que ja foi mandado pintar fica por baixo da imagem */
+    uint32_t de = PhysicalAddr(sp), tela = PhysicalAddr(s_fb->buffer) + (y - s_by) * s_fb->stride + (x - s_bx) * 2, vr = PhysicalAddr(&texmem[y][x]);
+    for (int k = 0; k < h; k += 24) {                                           /* em pedacos: entre um e outro o som pode passar na frente */
+        int n = h - k < 24 ? h - k : 24; rspq_write(id, 0, de + k * w * 2, tela + k * s_fb->stride, vr + k * 2048, (m == TM_PALAVRA ? 0x80000000u : 0) | n << 16 | w * 2, s_fb->stride);
+    }
+    s_rsp_sinc = rspq_syncpoint_new(); int q[4] = { x, y, x + w, y + h }; for (int i = 0; i < 4; i++) if (!s_rsp_voa || (i < 2 ? q[i] < s_rsp_r[i] : q[i] > s_rsp_r[i])) s_rsp_r[i] = q[i];
+    s_rsp_voa = true; rspq_flush(); s_tm.w = 0;
+    return true;
+}
+static void carrega(const Ret *r, const void *sp, TmModo m);
+void tela64_carrega(const Ret *r, const void *sp, TmModo m) { if (carrega_rsp(r, sp, m)) rsp_espera(); else carrega(r, sp, m); }
+/* como o LoadImage do PS1: volta na hora, e os dados so podem ser mexidos depois de tela64_espera (DrawSync) */
+/* Imagem pequena espera aqui mesmo: no PS1 ela ja teria ido quando o jogo voltasse a mexer nos dados, e ha jogo que conta com isso (tiras do MDEC) */
+#define SOLTA_MIN 32768
+void tela64_carrega_solta(const Ret *r, const void *sp, TmModo m) { if (!carrega_rsp(r, sp, m)) carrega(r, sp, m); else if (r->w * r->h < SOLTA_MIN) rsp_espera(); }
+void tela64_dados(void) { if (s_rsp_voa) rsp_espera(); }
+static void carrega(const Ret *r, const void *sp, TmModo m) {
     int x = r->x & 1023, y = r->y & 511, w = r->w, h = r->h; if (w <= 0 || h <= 0) return; if (x + w > 1024) w = 1024 - x;
-    s_suja = true; s_bulk = w * h >= 4096; gfx_tex_write_begin(x, y, w, h); s_bulk = false; const uint8_t *s = sp; const uint16_t *v = sp;
+    CT(5, w * h); s_suja = true; s_bulk = w * h >= 4096; gfx_tex_write_begin(x, y, w, h); s_bulk = false; const uint8_t *s = sp; const uint16_t *v = sp;
     for (int j = 0; j < h; j++) {
         uint16_t *d = texmem[(y + j) & 511] + x;
-        if (m == TM_DISCO) { for (int i = 0; i < w; i++) d[i] = s[i * 2] | s[i * 2 + 1] << 8; s += r->w * 2; } else { for (int i = 0; i < w; i++) d[i] = v[m == TM_PALAVRA ? ((j * r->w + i) ^ 1) - j * r->w : i]; v += r->w; }
+        if (!((uintptr_t)d & 3) && !((uintptr_t)(m == TM_DISCO ? s : (const uint8_t *)v) & 3) && !(w & 1)) {      /* o caso comum: 2 ou 4 pontos por vez */
+            const uint32_t *q = m == TM_DISCO ? (const uint32_t *)s : (const uint32_t *)v; uint32_t *o = (uint32_t *)d; int k = w / 2;
+            if (m == TM_PALAVRA) { if (!(((uintptr_t)q | (uintptr_t)o) & 7)) for (; k > 1; k -= 2, q += 2, o += 2) { uint64_t t = *(const uint64_t *)q; *(uint64_t *)o = (t >> 16 & 0x0000FFFF0000FFFFull) | (t & 0x0000FFFF0000FFFFull) << 16; } for (; k; k--) { uint32_t t = *q++; *o++ = t >> 16 | t << 16; } }
+            else if (m == TM_DISCO) for (; k; k--) { uint32_t t = *q++; *o++ = (t >> 8 & 0x00FF00FF) | (t & 0x00FF00FF) << 8; } else for (; k; k--) *o++ = *q++;
+            s += r->w * 2; v += r->w; continue;
+        }
+        if (m == TM_DISCO) { for (int i = 0; i < w; i++) d[i] = s[i * 2] | s[i * 2 + 1] << 8; s += r->w * 2; } else { for (int i = 0; i < w; i++) d[i] = m == TM_PALAVRA ? *(const uint16_t *)((uintptr_t)(v + i) ^ 2) : v[i]; v += r->w; }
     }
     pinta_tela(r, false, 0, 0, 0);
 }
@@ -1161,11 +1454,18 @@ void tela64_guarda(const Ret *rr, void *dp, TmModo m) {
     Ret r = *rr; int passo = 0; const uint16_t *f = le_tela(&r, &passo); if (!f) gfx_tex_read_begin(r.x & 1023, r.y & 511, r.w, r.h); uint8_t *o = dp; uint16_t *v = dp; int n = 0;
     for (int j = 0; j < r.h; j++) for (int i = 0; i < r.w; i++, n++) {
         uint16_t c = f ? j + r.y < s_ht ? f[(r.y + j) * passo + r.x + i] : 0 : texmem[(r.y + j) & 511][(r.x + i) & 1023]; if (f) c = c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00);
-        if (m == TM_DISCO) { o[n * 2] = c; o[n * 2 + 1] = c >> 8; } else v[m == TM_PALAVRA ? n ^ 1 : n] = c;
+        if (m == TM_DISCO) { o[n * 2] = c; o[n * 2 + 1] = c >> 8; } else if (m == TM_PALAVRA) *(uint16_t *)((uintptr_t)(v + n) ^ 2) = c; else v[n] = c;
     }
 }
 void tela64_move(const Ret *rr, int x, int y) {
-    Ret r = *rr; int passo = 0; x &= 1023; y &= 511; s_suja = true; const uint16_t *f = le_tela(&r, &passo);
+    Ret r = *rr; int passo = 0; x &= 1023; y &= 511;
+    int de = area_de(r.x, r.y, r.w, r.h), pa = area_de(x, y, r.w, r.h);
+    if (de >= 0 && de == pa && r.x == x && r.y == y) return;
+    bool cruza = de == pa && r.x < x + r.w && x < r.x + r.w && r.y < y + r.h && y < r.y + r.h;
+    if (de >= 0 && pa >= 0 && !cruza && s_aberto && pa == s_da && (de == s_da || (s_area[de].fb && s_area[de].fb->width == s_area[de].w)) && r.y + r.h <= s_area[de].y + s_area[de].h) {
+        Ret d = { x, y, r.w, r.h }; s_origem = &r; pinta_tela(&d, false, 0, 0, 0); s_origem = NULL; return;
+    }
+    s_suja = true; const uint16_t *f = le_tela(&r, &passo);
     if (f) {                                                                    /* pedaco da tela que vira textura: fica na cor do N64 */
         int w = r.w, h = r.h; if (x + w > 1024) w = 1024 - x; if (y + h > 512) h = 512 - y; if (r.y + h > s_ht) h = s_ht - r.y; if (w <= 0 || h <= 0) return;
         gfx_tex_write_begin(x, y, w, h); marca_rdp(x, y, x + w, y + h); for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) texmem[y + j][x + i] = f[(r.y + j) * passo + r.x + i] | 1;
@@ -1180,4 +1480,21 @@ void tela64_pinta(const Ret *r, uint8_t cr, uint8_t cg, uint8_t cb) {
     for (int j = 0; j < r->h; j++) { uint16_t *d = texmem[(r->y + j) & 511]; for (int i = 0; i < r->w; i++) d[(r->x + i) & 1023] = c; }
     pinta_tela(r, true, cr, cg, cb);
 }
-void tela64_init(void) { rdpq_init(); gfx_init(); gfx_texmem_reset(); }
+void tela64_init(void) {
+    listas_pega();
+    rdpq_init(); gfx_init(); gfx_texmem_reset();
+#ifndef TELA64_SEM_RSP
+    s_ovl = rspq_overlay_register(&rsp_poli64);
+#endif
+}
+
+/* 24 bits: cada linha tem 3 bytes por ponto, um atras do outro. Vira 15 bits no mesmo lugar, e o quadro sai pelo caminho de sempre */
+void tela64_mostra24(const Ret *d) {
+    static uint16_t b[1024], o[640]; int w = d->w > 640 ? 640 : d->w, n = (w * 3 + 1) / 2; if ((d->x & 1023) + n > 1024) n = 1024 - (d->x & 1023);
+    for (int j = 0; j < d->h; j++) {
+        Ret r = { d->x, d->y + j, n, 1 }; tela64_guarda(&r, b, TM_VALOR);
+        for (int i = 0, k = 0; i < w; i++, k += 3) { uint32_t p = k >> 1; if (p + 1 >= (uint32_t)n && k & 1) break; uint32_t c = k & 1 ? (b[p] >> 8) | (uint32_t)b[p + 1] << 8 : b[p] | (uint32_t)(b[p + 1] & 255) << 16; o[i] = (c >> 3 & 31) | (c >> 11 & 31) << 5 | (c >> 19 & 31) << 10; }
+        r.w = w; tela64_carrega(&r, o, TM_VALOR);
+    }
+    tela64_mostra(d);
+}

@@ -10,7 +10,12 @@
 FRACA void bios64_passo(void) {}         /* sistema/bios64.c: contadores do PS1 */
 static DRAWENV s_env; static DISPENV s_disp; int (*psyq_gpu_modo)(const void *p); static bool s_pronto;
 static int modo(const void *p) { return psyq_gpu_modo ? psyq_gpu_modo(p) : TM_DISCO; }
-int ResetGraph(int m) { if (!s_pronto) { s_pronto = true; tela64_init(); tela64_apaga(true); } return 0; }
+#ifdef KIT_LOGO
+#include "logo64.h"
+#else
+#define logo64()
+#endif
+int ResetGraph(int m) { if (!s_pronto) { s_pronto = true; logo64(); tela64_init(); tela64_apaga(true); } return 0; }
 int SetGraphDebug(int n) { return 0; }
 void SetDispMask(int m) { tela64_apaga(!m); }
 static void (*s_dcb)(void);
@@ -37,7 +42,7 @@ DRAWENV *PutDrawEnv(DRAWENV *e) {
     tela64_ambiente(&a); return e;
 }
 DRAWENV *GetDrawEnv(DRAWENV *e) { *e = s_env; return e; }
-DISPENV *PutDispEnv(DISPENV *e) { s_disp = *e; tela64_mostra((Ret *)&e->disp); return e; }
+DISPENV *PutDispEnv(DISPENV *e) { s_disp = *e; if (e->isrgb24) tela64_mostra24((Ret *)&e->disp); else tela64_mostra((Ret *)&e->disp); return e; }
 DISPENV *GetDispEnv(DISPENV *e) { *e = s_disp; return e; }
 DRAWENV *SetDefDrawEnv(DRAWENV *e, int x, int y, int w, int h) { memset(e, 0, sizeof *e); setRECT(&e->clip, x, y, w, h); e->ofs[0] = x; e->ofs[1] = y; e->tpage = 10; e->dtd = 1; e->dfe = h <= 256; return e; }
 DISPENV *SetDefDispEnv(DISPENV *e, int x, int y, int w, int h) { memset(e, 0, sizeof *e); setRECT(&e->disp, x, y, w, h); return e; }

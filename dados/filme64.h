@@ -6,4 +6,5 @@
 /* base: "rom:/v/NOME", sem extensao. pula: devolve true quando o jogador quer pular; NULL = Start ou A. Devolve false se o video nao existe */
 bool filme64_toca(const char *base, bool (*pula)(void));
 extern int filme64_quadros, filme64_ms;     /* do ultimo video: quadros mostrados e tempo gasto */
+bool filme64_no_setor(int setor);                    /* toca o filme que o jogo leria a partir deste setor do CD; false = nao ha */
 #endif

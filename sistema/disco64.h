@@ -3,8 +3,8 @@
 #define DISCO64_H
 #include <stdint.h>
 #include <stdbool.h>
-typedef struct { uint32_t lba, tam, bloco; const char *nome; } DiscoArq;
-void disco_init(const char *pak);                                   /* ex.: "rom:/disco.pak" */
+typedef struct { uint32_t lba, tam, so_nome; const char *nome; } DiscoArq;      /* so_nome: musica ou video do disco; o nome e o setor existem, os dados estao em outro lugar */
+void disco_init(const char *pasta);                                 /* saida da ferramenta disco, ex.: "rom:/d" */
 const DiscoArq *disco_acha(const char *nome);                       /* aceita "\\DIR\\ARQ.BIN;1", "cdrom:DIR/ARQ.BIN"...; NULL se nao ha */
 const DiscoArq *disco_no_setor(uint32_t lba);                       /* de quem e este setor */
 int disco_le(const DiscoArq *a, void *dst, uint32_t pos, uint32_t n);   /* bytes lidos; para no fim do arquivo */

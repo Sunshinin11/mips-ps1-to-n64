@@ -43,6 +43,10 @@ Um quadro a 60 FPS tem 16.700 µs para tudo. Quinhentos triângulos com textura 
 
 ## Como usar
 
+**Polígonos no RSP (`rsp_poli64.S`):** o polígono opaco com textura de 4 ou 8 bits até 64×64, ou sem textura, vai quase como veio na lista; o RSP prende a textura e monta o triângulo. Mistura, luz acima de 128, janela de textura e desenho fora da tela continuam no processador, na mesma ordem. Nas quatro cenas de teste, de 99,7% a 100% dos pontos são iguais aos do outro caminho. `-DTELA64_SEM_RSP` desliga. O microcódigo vem dos ports de Driver 2 e Tekken 3.
+
+**Imagem de tela inteira (`LoadImage` dentro da tela):** quem converte e grava é o RSP (`rsp_tela64.S`), direto na tela em montagem. Uma de 320×240 ocupa o processador por 1,3 ms e o RSP por 5,4 ms (ares-64). Vale para largura e posição múltiplas de 8 e até 512 pontos; o resto segue pelo processador. `testes/imagem` compara os dois caminhos ponto a ponto. Quem monta o projeto sem o `kit.mk` precisa ligar também `rsp_tela64.S` (veja `examples/desenho/Makefile`).
+
 Precisa do Expansion Pak (a memória de vídeo ocupa 1 MB, e as telas, mais) e da libdragon `preview`, com `LIBDRAGON_PREVIEW = 2` no Makefile. Compile `tela64.c` e `psyq_gpu.c` com o jogo e use `psyq_gpu.h` no lugar do `libgpu.h`:
 
 ```c
@@ -159,3 +163,8 @@ PutDispEnv(&disp); PutDrawEnv(&draw); DrawOTag(&ot[255]);
 | `psyq_gpu.h`, `psyq_gpu.c` | libgpu names, structures and macros |
 | `tela64.h`, `tela64.c` | the list becomes RDP commands; video memory |
 | `../examples/desenho` | the four scenes |
+
+## Com a ponte
+
+- `rsp_pac64.S`: o RSP busca o pacote do PS1 na memoria do jogo e monta o triangulo; a CPU so confere a textura.
+- `MoveImage` de um canto da tela para outro e copiado pelo RDP, sem passar pela CPU (tremor e distorcao de tela). Se origem e destino se cruzam, a copia continua na CPU.

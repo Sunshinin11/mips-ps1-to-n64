@@ -25,7 +25,19 @@ void ps1aot_init(void) {
     C0_TLBWI();
     C0_WRITE_ENTRYHI(0);
     enable_interrupts();
+    ps1aot_pilha_init();
 }
+
+extern void ps1aot_int(void);
+void ps1aot_pilha_init(void) {                   /* a entrada geral de excecoes passa a ser ps1aot_int, que entrega para a do SDK */
+    disable_interrupts();
+    volatile uint32_t *v = (volatile uint32_t *)0xA0000180u;
+    v[0] = 0x08000000u | ((uint32_t)ps1aot_int >> 2 & 0x3FFFFFFu); v[1] = 0;
+    inst_cache_hit_invalidate((void *)0x80000180u, 16); data_cache_hit_invalidate((void *)0x80000180u, 16);
+    enable_interrupts();
+}
+__attribute__((weak)) void ps1aot_gira(void) {}
+__attribute__((weak)) uint32_t ps1aot_aparelho(uint32_t *r, uint32_t pc, uint32_t causa) { assertf(0, "o jogo fala direto com o aparelho em %08lx; ligue o modulo ponte", pc); return pc; }
 
 void ps1aot_load(uint32_t dst, const void *src, uint32_t size) {
     const uint8_t *s = src;

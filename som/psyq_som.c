@@ -9,16 +9,16 @@ static void eco(void) { som_eco(s_eco ? s_modo : 0, s_el, s_er); }
 int  SsVabOpenHead(const uint8_t *h, int b) { if (b < 0) { for (b = 0; b < SOM_BANCOS && som_banco_usado(b); b++); if (b == SOM_BANCOS) return -1; } return som_banco_abre(b, h); }
 int  SsVabOpenHeadSticky(const uint8_t *h, int b, uint32_t e) { return som_banco_abre(b, h); }
 int  SsVabFakeHead(const uint8_t *h, int b, uint32_t e) { return som_banco_abre(b, h); }
-int  SsVabTransBody(const uint8_t *a, int b) { return b; }
-int  SsVabTransBodyPartly(const uint8_t *a, unsigned n, int b) { return b; }
+int  SsVabTransBody(const uint8_t *a, int b) { som_banco_corpo(b, a, som_banco_falta(b)); return b; }
+int  SsVabTransBodyPartly(const uint8_t *a, unsigned n, int b) { som_banco_corpo(b, a, n); return som_banco_falta(b) ? -2 : b; }
 int  SsVabTransCompleted(int m) { return 1; }
 void SsVabClose(int b) { som_banco_fecha(b); }
-int  SsUtKeyOnV(int v, int b, int p, int t, int n, int f, int l, int r) { return som_toca((int16_t)v, b, p, t, n, f, l, r); }
-int  SsUtKeyOn(int b, int p, int t, int n, int f, int l, int r) { static int u; int v = -1; for (int i = 0; i < SOM_VOZES; i++) { int k = (u + i) % SOM_VOZES; if (!som_estado(k)) { v = k; break; } } if (v < 0) v = u; u = (v + 1) % SOM_VOZES; return som_toca(v, b, p, t, n, f, l, r); }
+__attribute__((weak)) void snd64_volume(int v, int l, int r) {}
+int  SsUtKeyOnV(int v, int b, int p, int t, int n, int f, int l, int r) { snd64_volume((int16_t)v, l, r); return som_toca((int16_t)v, b, p, t, n, f, l, r); }
+int  SsUtKeyOn(int b, int p, int t, int n, int f, int l, int r) { static int u; int v = -1; for (int i = 0; i < SOM_VOZES; i++) { int k = (u + i) % SOM_VOZES; if (!som_estado(k)) { v = k; break; } } if (v < 0) v = u; u = (v + 1) % SOM_VOZES; snd64_volume(v, l, r); return som_toca(v, b, p, t, n, f, l, r); }
 int  SsUtKeyOffV(int v) { som_solta(1u << v); return 0; }
 int  SsUtKeyOff(int v, int b, int p, int t, int n) { som_solta(1u << v); return 0; }
 void SsUtAllKeyOff(int m) { som_solta(0xFFFFFF); }
-__attribute__((weak)) void snd64_volume(int v, int l, int r) {}
 int  SsUtSetVVol(int v, int l, int r) { if (v >= 0 && v < SOM_VOZES) snd64_volume(v, l, r); som_volume(v, l, r); return 0; }
 void SsSetMVol(int l, int r) { som_mestre((l > r ? l : r) / 127.0f); }
 void SsSetMono(void) { som_mono(true); }
@@ -99,7 +99,7 @@ void SpuSetVoiceAttr(const SpuVoiceAttr *a) {
         if (m & 0x4000 && a->mask) y = (y & 0xFFE0) | (a->rr & 31);
         if (m & 0x20000) x = a->adsr1;
         if (m & 0x40000) y = a->adsr2;
-        V[v].a1 = x; V[v].a2 = y; g->adsr1 = x; g->adsr2 = y; g->pitch = V[v].pitch; g->addr = V[v].end; if (m & 0x7FF00) som_adsr(v, x, y);
+        V[v].a1 = x; V[v].a2 = y; g->adsr1 = x; g->adsr2 = y; if (m & 0x20000) g->ar = x >> 8 & 127, g->dr = x >> 4 & 15, g->sl = x & 15, g->a_mode = x & 0x8000 ? 5 : 1; if (m & 0x40000) g->sr = y >> 6 & 127, g->rr = y & 31, g->r_mode = y & 0x20 ? 7 : 3, g->s_mode = (y >> 14) * 2 + 1; g->pitch = V[v].pitch; g->addr = V[v].end; if (m & 0x7FF00) som_adsr(v, x, y);
     }
 }
 void SpuSetKey(int on, uint32_t m) { if (!on) { som_solta(m); return; } for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1) { if (s_ruiv >> v & 1) som_toca_ruido(v, s_rrel, V[v].l, V[v].r, V[v].a1, V[v].a2); else som_toca_direto(v, som_amostra(V[v].end), V[v].pitch, V[v].l, V[v].r, V[v].a1, V[v].a2); } }

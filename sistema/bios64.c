@@ -6,7 +6,7 @@
 #include "cartao64.h"
 #define NEV 32
 typedef struct { uint32_t cl; int32_t esp, modo; long (*f)(void); uint8_t st; } Ev;       /* st: 0 livre, 1 desligado, 2 ligado, 3 aconteceu */
-static Ev E[NEV]; static struct { uint32_t alvo, resto, antes; bool on; } R[4]; static bool s_dentro;
+static Ev E[NEV]; static struct { uint64_t resto; uint32_t alvo, antes; bool on; } R[4]; static bool s_dentro;
 #define SWCARD 0xF4000001u
 #define HWCARD 0xF0000011u
 long OpenEvent(unsigned long cl, long esp, long modo, long (*f)(void)) { for (int i = 0; i < NEV; i++) if (!E[i].st) { E[i] = (Ev){ cl, esp, modo, f, 1 }; return 0xF1000000 | i; } return -1; }
@@ -32,7 +32,7 @@ void bios64_passo(void) {
         uint32_t t = TICKS_READ(); uint64_t v = (uint64_t)(uint32_t)(t - R[c].antes) * HZ[c] + R[c].resto, a = (uint64_t)(c == 3 ? 1 : R[c].alvo ? R[c].alvo : 0x10000) * TICKS_PER_SECOND; R[c].antes = t; int n = 0;
         while (v >= a && n < 32) v -= a, n++, DeliverEvent(0xF2000000u | c, 2);
         if (v >= a) v %= a;                                                 /* ficou parado tempo demais: nao tenta recuperar tudo */
-        R[c].resto = v > 0xFFFFFFFF ? 0 : v;
+        R[c].resto = v;
     }
     s_dentro = false;
 }

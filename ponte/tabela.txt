@@ -1,0 +1,752 @@
+# gerado por gera_tabela.py; o formato esta explicado la
+T CVECTOR b4
+T CdlFILE b4wb16
+T DECDCTENV b128h64
+T DIRENTRY b20w4b4
+T DVECTOR h2
+T MATRIX h9w3
+T ProgAtr b6hw2
+T SVECTOR h4
+T SndRegisterAttr h7
+T SndVoiceStats h4bh4
+T SndVolume h2
+T SpuCommonAttr wh8w2h2w2
+T SpuDecodeData h2048
+T SpuEnv w2
+T SpuLVoiceAttr h2w2h10w5h7
+T SpuReverbAttr w2h2w2
+T SpuVoiceAttr w2h10w5h7
+T VECTOR w4
+T VabHdr w4h4b4w
+T VagAtr b16h8
+A PadInit PadInit v i
+A PadRead PadRead i i
+A PadStop PadStop v
+A VSync !
+A VSyncCallback !
+A PadInitMtap !
+A PadInitGun !
+A PadEnableGun PadEnableGun v i
+A PadRemoveGun PadRemoveGun v
+A PadEnableCom PadEnableCom i i
+A PadInfoComb PadInfoComb i i i i
+A InitTAP !
+A StartTAP StartTAP v
+A StopTAP StopTAP v
+A EnableTAP EnableTAP v
+A DisableTAP DisableTAP v
+A InitGUN !
+A StopGUN StopGUN v
+A SelectGUN SelectGUN v i i
+A RemoveGUN RemoveGUN v
+A StartGUN StartGUN i
+A VSyncCallbacks !
+A CheckCallback CheckCallback i
+A DMACallback !
+A ResetCallback ResetCallback i
+A StopCallback StopCallback i
+A RestartCallback RestartCallback i
+A SetVideoMode SetVideoMode i i
+A GetVideoMode GetVideoMode i
+A PadInitDirect !
+A InitPAD !
+A PadStartCom PadStartCom v
+A PadStopCom PadStopCom v
+A StartPAD StartPAD i
+A StopPAD StopPAD v
+A PadChkVsync PadChkVsync i
+A PadSetAct !
+A PadSetActAlign PadSetActAlign i i e:b
+A PadSetMainMode PadSetMainMode i i i i
+A PadGetState PadGetState i i
+A PadInfoMode PadInfoMode i i i i
+A PadInfoAct PadInfoAct i i i i
+A _comb_control _comb_control i i i i
+A AddCOMB AddCOMB v
+A DelCOMB DelCOMB v
+A ChangeClearSIO ChangeClearSIO v i
+A AddSIO AddSIO i i
+A DelSIO DelSIO i
+A _sio_control _sio_control i i i i
+A Sio1Callback Sio1Callback i fv
+A CdMix CdMix i e:b4
+A CdPosToInt CdPosToInt i e:b4
+A CdIntToPos CdIntToPos =1 i o:b4
+A CdInit CdInit i
+A CdReset CdReset i i
+A CdSetDebug CdSetDebug i i
+A CdMode CdMode i
+A CdStatus CdStatus i
+A CdDiskReady CdDiskReady i i
+A CdFlush CdFlush i
+A CdSearchFile CdSearchFile =0 o:CdlFILE z
+A CdControl CdControl i i e:b4 o:b8
+A CdControlB CdControlB i i e:b4 o:b8
+A CdControlF CdControlF i i e:b4
+A CdSync CdSync i i o:b8
+A CdRead CdRead i i O:a0*2048 i
+A CdReadSync CdReadSync i i o:b8
+A CdRead2 CdRead2 i i
+A CdReady CdReady i i o:b8
+A CdGetSector CdGetSector i O:a1*4 i
+A CdPlay CdPlay i i e:w16 i
+A CdReadFile !
+A CdGetSector2 CdGetSector2 i O:a1*4 i
+A CdReadExec CdReadExec i z
+A CdReadBreak CdReadBreak v
+A CdDataCallback CdDataCallback i fv
+A CdDataSync CdDataSync i i
+A CdSyncCallback CdSyncCallback fC fC
+A CdReadyCallback CdReadyCallback fC fC
+A CdReadCallback CdReadCallback fc fc
+A StSetRing !
+A StClearRing StClearRing v
+A StUnSetRing StUnSetRing v
+A StSetStream !
+A StSetMask StSetMask v i i i
+A StCdInterrupt StCdInterrupt v
+A StGetNext !
+A StFreeRing !
+A StGetBackloc StGetBackloc i o:b4
+A CdLastCom CdLastCom i
+A CdGetToc CdGetToc i o:b8
+A CdGetDiskType CdGetDiskType i
+A CdLastPos CdLastPos s:b4
+A CdComstr CdComstr z i
+A CdIntstr CdIntstr z i
+A def_cbsync def_cbsync v i o:b8
+A def_cbready def_cbready v i o:b8
+A def_cbread def_cbread v i o:b8
+A DsInit DsInit i
+A DsReset DsReset i
+A DsClose DsClose i
+A DsFlush DsFlush v
+A DsSetDebug DsSetDebug i i
+A DsCommand DsCommand i i e:b4 fC i
+A DsPacket DsPacket i i e:b4 i fC i
+A DsControl DsControl i i e:b4 o:b8
+A DsControlB DsControlB i i e:b4 o:b8
+A DsControlF DsControlF i i e:b4
+A DsSync DsSync i i o:b8
+A DsReady DsReady i o:b8
+A DsQueueLen DsQueueLen i
+A DsSystemStatus DsSystemStatus i
+A DsStatus DsStatus i
+A DsShellOpen DsShellOpen i
+A DsLastCom DsLastCom i
+A DsLastMode DsLastMode i
+A DsLastPos DsLastPos =0 o:b4
+A DsSyncCallback DsSyncCallback fC fC
+A DsReadyCallback DsReadyCallback fC fC
+A DsDataCallback DsDataCallback fv fv
+A DsGetSector DsGetSector i O:a1*4 i
+A DsGetSector2 DsGetSector2 i O:a1*4 i
+A DsDataSync DsDataSync i i
+A DsMix DsMix i e:b4
+A DsRead DsRead i e:b4 i O:a1*2048 i
+A DsReadSync DsReadSync i o:b8
+A DsRead2 DsRead2 i e:b4 i
+A DsSearchFile DsSearchFile =0 o:CdlFILE z
+A DsIntToPos DsIntToPos =1 i o:b4
+A DsPosToInt DsPosToInt i e:b4
+A DsReadCallback DsReadCallback fc fc
+A DsReadBreak DsReadBreak v
+A DsEndReadySystem DsEndReadySystem v
+A DsReadFile !
+A DsStartReadySystem DsStartReadySystem i fr i
+A DsReadySystemMode DsReadySystemMode i i
+A DsGetToc DsGetToc i o:b8
+A DsGetDiskType DsGetDiskType i
+A DsPlay DsPlay i i e:w16 i
+A DsReadExec DsReadExec i z
+A DsComstr DsComstr z i
+A DsInstr DsInstr z i
+A SpuSetCommonAttr SpuSetCommonAttr v e:SpuCommonAttr
+A SpuGetCommonAttr SpuGetCommonAttr v x:SpuCommonAttr
+A SpuRGetAllKeysStatus SpuRGetAllKeysStatus v i i O:a1-a0+1
+A SpuSetCommonCDMix SpuSetCommonCDMix v i
+A SpuSetCommonCDVolume SpuSetCommonCDVolume v i i
+A SpuRead SpuRead i O:a1 i
+A SpuSetTransferMode SpuSetTransferMode i i
+A SpuIsTransferCompleted SpuIsTransferCompleted i i
+A SpuGetKeyStatus SpuGetKeyStatus i i
+A SpuSetReverb SpuSetReverb i i
+A SpuSetReverbModeParam SpuSetReverbModeParam i e:SpuReverbAttr
+A SpuSetReverbDepth SpuSetReverbDepth i e:SpuReverbAttr
+A SpuReserveReverbWorkArea SpuReserveReverbWorkArea i i
+A SpuClearReverbWorkArea SpuClearReverbWorkArea i i
+A SpuInit SpuInit v
+A SpuSetNoiseClock SpuSetNoiseClock i i
+A SpuSetNoiseVoice SpuSetNoiseVoice i i i
+A SpuSetCommonMasterVolume SpuSetCommonMasterVolume v i i
+A SpuSetTransferStartAddr SpuSetTransferStartAddr i i
+A SpuWrite SpuWrite i E:a1 i
+A SpuWritePartly SpuWritePartly i E:a1 i
+A SpuSetVoiceAttr SpuSetVoiceAttr v e:SpuVoiceAttr
+A SpuSetKey SpuSetKey v i i
+A SpuSetKeyOnWithAttr SpuSetKeyOnWithAttr v e:SpuVoiceAttr
+A SpuGetAllKeysStatus SpuGetAllKeysStatus v O:24
+A SpuGetVoiceEnvelope SpuGetVoiceEnvelope v i x:h
+A SpuSetVoicePitch SpuSetVoicePitch v i i
+A SpuSetVoiceVolume SpuSetVoiceVolume v i i i
+A SpuSetVoiceStartAddr SpuSetVoiceStartAddr v i i
+A SpuSetReverbVoice SpuSetReverbVoice i i i
+A SpuSetVoiceNote SpuSetVoiceNote v i i
+A SpuGetVoiceNote SpuGetVoiceNote v i x:h
+A SpuSetVoiceSampleNote SpuSetVoiceSampleNote v i i
+A SpuGetVoiceSampleNote SpuGetVoiceSampleNote v i x:h
+A SpuGetVoicePitch SpuGetVoicePitch v i x:h
+A SpuGetVoiceVolume SpuGetVoiceVolume v i x:h x:h
+A SpuSetVoiceVolumeAttr SpuSetVoiceVolumeAttr v i i i i i
+A SpuGetVoiceVolumeAttr SpuGetVoiceVolumeAttr v i x:h x:h x:h x:h
+A SpuGetVoiceVolumeX SpuGetVoiceVolumeX v i x:h x:h
+A SpuGetVoiceStartAddr SpuGetVoiceStartAddr v i x:w
+A SpuSetVoiceLoopStartAddr SpuSetVoiceLoopStartAddr v i i
+A SpuGetVoiceLoopStartAddr SpuGetVoiceLoopStartAddr v i x:w
+A SpuSetVoiceAR SpuSetVoiceAR v i i
+A SpuGetVoiceAR SpuGetVoiceAR v i x:h
+A SpuSetVoiceARAttr SpuSetVoiceARAttr v i i i
+A SpuGetVoiceARAttr SpuGetVoiceARAttr v i x:h x:w
+A SpuSetVoiceSR SpuSetVoiceSR v i i
+A SpuGetVoiceSR SpuGetVoiceSR v i x:h
+A SpuSetVoiceSRAttr SpuSetVoiceSRAttr v i i i
+A SpuGetVoiceSRAttr SpuGetVoiceSRAttr v i x:h x:w
+A SpuSetVoiceRR SpuSetVoiceRR v i i
+A SpuGetVoiceRR SpuGetVoiceRR v i x:h
+A SpuSetVoiceRRAttr SpuSetVoiceRRAttr v i i i
+A SpuGetVoiceRRAttr SpuGetVoiceRRAttr v i x:h x:w
+A SpuSetVoiceDR SpuSetVoiceDR v i i
+A SpuGetVoiceDR SpuGetVoiceDR v i x:h
+A SpuSetVoiceSL SpuSetVoiceSL v i i
+A SpuGetVoiceSL SpuGetVoiceSL v i x:h
+A SpuSetVoiceADSR SpuSetVoiceADSR v i i i i i i
+A SpuGetVoiceADSR SpuGetVoiceADSR v i x:h x:h x:h x:h x:h
+A SpuSetVoiceADSRAttr SpuSetVoiceADSRAttr v i i i i i i i i i
+A SpuGetVoiceADSRAttr SpuGetVoiceADSRAttr v i x:h x:h x:h x:h x:h x:w x:w x:w
+A SpuGetVoiceEnvelopeAttr SpuGetVoiceEnvelopeAttr v i x:w x:h
+A SpuGetVoiceAttr SpuGetVoiceAttr v x:SpuVoiceAttr
+A SpuNSetVoiceAttr SpuNSetVoiceAttr v i x:SpuVoiceAttr
+A SpuNGetVoiceAttr SpuNGetVoiceAttr v i x:SpuVoiceAttr
+A SpuRSetVoiceAttr SpuRSetVoiceAttr i i i x:SpuVoiceAttr
+A SpuLSetVoiceAttr SpuLSetVoiceAttr v i e:SpuLVoiceAttr*a0
+A SpuSetCommonMasterVolumeAttr SpuSetCommonMasterVolumeAttr v i i i i
+A SpuGetCommonMasterVolume SpuGetCommonMasterVolume v x:h x:h
+A SpuGetCommonMasterVolumeX SpuGetCommonMasterVolumeX v x:h x:h
+A SpuGetCommonMasterVolumeAttr SpuGetCommonMasterVolumeAttr v x:h x:h x:h x:h
+A SpuGetCommonCDVolume SpuGetCommonCDVolume v x:h x:h
+A SpuGetCommonCDMix SpuGetCommonCDMix v x:w
+A SpuSetCommonCDReverb SpuSetCommonCDReverb v i
+A SpuGetCommonCDReverb SpuGetCommonCDReverb v x:w
+A SpuSetReverbModeType SpuSetReverbModeType v i
+A SpuGetReverbModeType SpuGetReverbModeType v x:w
+A SpuSetReverbModeDepth SpuSetReverbModeDepth v i i
+A SpuGetReverbModeDepth SpuGetReverbModeDepth v x:h x:h
+A SpuSetReverbModeDelayTime SpuSetReverbModeDelayTime v i
+A SpuGetReverbModeDelayTime SpuGetReverbModeDelayTime v x:w
+A SpuSetReverbModeFeedback SpuSetReverbModeFeedback v i
+A SpuGetReverbModeFeedback SpuGetReverbModeFeedback v x:w
+A SpuGetReverbModeParam SpuGetReverbModeParam v x:SpuReverbAttr
+A SpuGetReverb SpuGetReverb i
+A SpuGetReverbVoice SpuGetReverbVoice i
+A SpuIsReverbWorkAreaReserved SpuIsReverbWorkAreaReserved i i
+A SpuGetNoiseClock SpuGetNoiseClock i
+A SpuGetNoiseVoice SpuGetNoiseVoice i
+A SpuSetPitchLFOVoice SpuSetPitchLFOVoice i i i
+A SpuGetPitchLFOVoice SpuGetPitchLFOVoice i
+A SpuSetMute SpuSetMute i i
+A SpuGetMute SpuGetMute i
+A SpuSetIRQ SpuSetIRQ i i
+A SpuGetIRQ SpuGetIRQ i
+A SpuSetIRQAddr SpuSetIRQAddr i i
+A SpuGetIRQAddr SpuGetIRQAddr i
+A SpuSetIRQCallback SpuSetIRQCallback fv fv
+A SpuSetTransferCallback SpuSetTransferCallback fv fv
+A SpuGetTransferMode SpuGetTransferMode i
+A SpuGetTransferStartAddr SpuGetTransferStartAddr i
+A SpuWrite0 SpuWrite0 i i
+A SpuReadDecodedData SpuReadDecodedData i o:SpuDecodeData i
+A SpuInitMalloc SpuInitMalloc i i i
+A SpuMalloc SpuMalloc i i
+A SpuMallocWithStartAddr SpuMallocWithStartAddr i i i
+A SpuFree SpuFree v i
+A SpuInitHot SpuInitHot v
+A SpuStart SpuStart v
+A SpuQuit SpuQuit v
+A SpuSetEnv SpuSetEnv v x:SpuEnv
+A SpuFlush SpuFlush i i
+A SpuSetESA SpuSetESA v i
+A SpuStInit SpuStInit i i
+A SpuStQuit SpuStQuit i
+A SpuStGetStatus SpuStGetStatus i
+A SpuStGetVoiceStatus SpuStGetVoiceStatus i
+A SpuStTransfer SpuStTransfer i i i
+A SpuStSetPreparationFinishedCallback SpuStSetPreparationFinishedCallback ft ft
+A SpuStSetTransferFinishedCallback SpuStSetTransferFinishedCallback ft ft
+A SpuStSetStreamFinishedCallback SpuStSetStreamFinishedCallback ft ft
+A SsVabOpenHead SsVabOpenHead i E:pt_vh(a0) i
+A SsVabOpenHeadSticky SsVabOpenHeadSticky i E:pt_vh(a0) i i
+A SsVabFakeHead SsVabFakeHead i E:pt_vh(a0) i i
+A SsVabTransBody SsVabTransBody i E:pt_vb(a1,0x7FFFFFFF) i
+A SsVabTransBodyPartly SsVabTransBodyPartly i E:pt_vb(a2,a1) i i
+A SsVabTransCompleted SsVabTransCompleted i i
+A SsUtKeyOnV SsUtKeyOnV i i i i i i i i i
+A SsUtKeyOn SsUtKeyOn i i i i i i i i
+A SsUtKeyOffV SsUtKeyOffV i i
+A SsUtKeyOff SsUtKeyOff i i i i i i
+A SsUtSetVVol SsUtSetVVol i i i i
+A SsUtSetReverbType SsUtSetReverbType i i
+A SsUtGetReverbType SsUtGetReverbType i
+A SsVabClose SsVabClose v i
+A SsUtAllKeyOff SsUtAllKeyOff v i
+A SsSetMVol SsSetMVol v i i
+A SsSetMono SsSetMono v
+A SsSetStereo SsSetStereo v
+A SsUtSetReverbDepth SsUtSetReverbDepth v i i
+A SsUtReverbOn SsUtReverbOn v
+A SsUtReverbOff SsUtReverbOff v
+A SsInit SsInit v
+A SsSetTableSize SsSetTableSize v i i i
+A SsSetTickMode SsSetTickMode v i
+A SsStart SsStart v
+A SsStart2 SsStart2 v
+A SsEnd SsEnd v
+A SsQuit SsQuit v
+A SsSeqCalledTbyT SsSeqCalledTbyT v
+A SsSeqOpen !
+A SsSeqClose !
+A SsSeqPlay SsSeqPlay v i i i
+A SsSeqStop SsSeqStop v i
+A SsSeqPause SsSeqPause v i
+A SsSeqReplay SsSeqReplay v i
+A SsSeqSetVol SsSeqSetVol v i i i
+A SsSeqSetNext SsSeqSetNext v i i
+A SsSeqSetCrescendo SsSeqSetCrescendo v i i i
+A SsSeqSetDecrescendo SsSeqSetDecrescendo v i i i
+A SsIsEos SsIsEos i i i
+A SsSetMarkCallback SsSetMarkCallback v i i fm
+A SsSepOpen !
+A SsSepClose !
+A SsSepPlay SsSepPlay v i i i i
+A SsSepStop SsSepStop v i i
+A SsSepPause SsSepPause v i i
+A SsSepReplay SsSepReplay v i i
+A SsSepSetVol SsSepSetVol v i i i i
+A SsSepSetCrescendo SsSepSetCrescendo v i i i i
+A SsSepSetDecrescendo SsSepSetDecrescendo v i i i i
+A SsInitHot SsInitHot v
+A SsVabTransfer SsVabTransfer i E:pt_vh(a0) E:pt_vbh(a0) i i
+A SsVabOpen SsVabOpen i E:pt_vh(a0)+pt_vbh(a0) i
+A SsVabFakeBody SsVabFakeBody i i
+A SsSeqOpenJ !
+A SsSepOpenJ !
+A SsSeqPlayPtoP !
+A SsPlayBack SsPlayBack v i i i
+A SsSeqGetVol SsSeqGetVol v i i x:h x:h
+A SsSeqSetAccelerando SsSeqSetAccelerando v i i i
+A SsSepSetAccelerando SsSepSetAccelerando v i i i i
+A SsSeqSetRitardando SsSeqSetRitardando v i i i
+A SsSepSetRitardando SsSepSetRitardando v i i i i
+A SsSetTempo SsSetTempo v i i i
+A SsSetLoop SsSetLoop v i i i
+A SsSetNext SsSetNext v i i i i
+A SsGetCurrentPoint !
+A SsSetCurrentPoint !
+A SsChannelMute SsChannelMute v i i i
+A SsGetChannelMute SsGetChannelMute i i i
+A SsSeqSkip SsSeqSkip i i i i i
+A SsGetMVol SsGetMVol v x:SndVolume
+A SsSetRVol SsSetRVol v i i
+A SsGetRVol SsGetRVol v x:SndVolume
+A SsSetMute SsSetMute v i
+A SsGetMute SsGetMute i
+A SsSetAutoKeyOffMode SsSetAutoKeyOffMode v i
+A SsSetSerialAttr SsSetSerialAttr v i i i
+A SsGetSerialAttr SsGetSerialAttr i i i
+A SsSetSerialVol SsSetSerialVol v i i i
+A SsGetSerialVol SsGetSerialVol v i x:SndVolume
+A SsSetReservedVoice SsSetReservedVoice i i
+A SsSetVoiceMask SsSetVoiceMask v i
+A SsGetVoiceMask SsGetVoiceMask i
+A SsBlockVoiceAllocation SsBlockVoiceAllocation i
+A SsUnBlockVoiceAllocation SsUnBlockVoiceAllocation i
+A SsAllocateVoices SsAllocateVoices i i i
+A SsSetVoiceSettings SsSetVoiceSettings v i x:SndVoiceStats
+A SsVoiceCheck SsVoiceCheck i i i i
+A SsQueueKeyOn SsQueueKeyOn v i
+A SsQueueReverb SsQueueReverb v i i
+A SsQueueRegisters SsQueueRegisters v i x:SndRegisterAttr
+A SsVoKeyOn SsVoKeyOn i i i i i
+A SsVoKeyOff SsVoKeyOff i i i
+A SsUtFlush SsUtFlush v
+A SsUtGetVVol SsUtGetVVol i i x:h x:h
+A SsUtSetDetVVol SsUtSetDetVVol i i i i
+A SsUtGetDetVVol SsUtGetDetVVol i i x:h x:h
+A SsSetTickCallback SsSetTickCallback fv fv
+A SsUtAutoVol SsUtAutoVol i i i i i
+A SsUtAutoPan SsUtAutoPan i i i i i
+A SsUtChangePitch SsUtChangePitch i i i i i i i i
+A SsUtPitchBend SsUtPitchBend i i i i i i
+A SsUtChangeADSR SsUtChangeADSR i i i i i i i
+A SsPitchFromNote SsPitchFromNote i i i i i
+A SsGetActualProgFromProg SsGetActualProgFromProg i i i
+A SsUtSetReverbDelay SsUtSetReverbDelay v i
+A SsUtSetReverbFeedback SsUtSetReverbFeedback v i
+A SsUtGetVabHdr SsUtGetVabHdr i i o:VabHdr
+A SsUtSetVabHdr SsUtSetVabHdr i i e:VabHdr
+A SsUtGetProgAtr SsUtGetProgAtr i i i o:ProgAtr
+A SsUtSetProgAtr SsUtSetProgAtr i i i e:ProgAtr
+A SsUtGetVagAtr SsUtGetVagAtr i i i i o:VagAtr
+A SsUtSetVagAtr SsUtSetVagAtr i i i i e:VagAtr
+A SsUtGetVagAddr SsUtGetVagAddr i i i
+A SsUtGetVagAddrFromTone SsUtGetVagAddrFromTone i i i i
+A SsUtGetVBaddrInSB SsUtGetVBaddrInSB i i
+A SsGetNck SsGetNck i
+A SsSetNck SsSetNck v i
+A SsSetNoiseOn SsSetNoiseOn v i i
+A SsSetNoiseOff SsSetNoiseOff v
+A DecDCTReset DecDCTReset v i
+A DecDCTBufSize DecDCTBufSize i E:8
+A DecDCTvlc !
+A DecDCTvlc2 !
+A DecDCTvlcBuild DecDCTvlcBuild v i
+A DecDCTvlcSize DecDCTvlcSize i i
+A DecDCTvlcSize2 DecDCTvlcSize2 i i
+A DecDCTin !
+A DecDCTout !
+A DecDCTinSync DecDCTinSync i i
+A DecDCToutSync DecDCToutSync i i
+A DecDCTinCallback DecDCTinCallback i fv
+A DecDCToutCallback DecDCToutCallback i fv
+A DecDCTGetEnv DecDCTGetEnv =0 o:DECDCTENV
+A DecDCTPutEnv DecDCTPutEnv =0 e:DECDCTENV
+A EncSPU !
+A EncSPU2 !
+B open bu_open i z i
+B lseek bu_lseek i i i i
+B read bu_read i i O:a2 i
+B write bu_write i i E:a2 i
+B close bu_close i i
+B erase bu_erase i z
+B format bu_format i z
+B nextfile bu_nextfile =0 x:DIRENTRY
+B firstfile bu_firstfile =1 z o:DIRENTRY
+A OpenTh !
+A CloseTh !
+A ChangeTh !
+A GetGp !
+A GetSp !
+A OpenEvent OpenEvent i i i i fV
+A CloseEvent CloseEvent i i
+A EnableEvent EnableEvent i i
+A DisableEvent DisableEvent i i
+A TestEvent TestEvent i i
+A WaitEvent WaitEvent i i
+A DeliverEvent DeliverEvent v i i
+A UnDeliverEvent UnDeliverEvent v i i
+A SetRCnt SetRCnt i i i i
+A GetRCnt GetRCnt i i
+A StartRCnt StartRCnt i i
+A StopRCnt StopRCnt i i
+A ResetRCnt ResetRCnt i i
+A _card_info _card_info i i
+A _card_load _card_load i i
+A _card_clear _card_clear i i
+A _card_status _card_status i i
+A _card_wait _card_wait i i
+A _card_chan _card_chan i
+A _new_card _new_card v
+A _card_auto _card_auto i i
+A _card_write _card_write i i i E:128
+A _card_read _card_read i i i O:128
+A _card_format _card_format i i
+A LoadTest !
+B Load !
+B Exec !
+A LoadExec !
+A InitHeap !
+A SetConf SetConf i i i i
+A GetConf !
+A SetMem SetMem v i
+A SetSp !
+A GetSr GetSr i
+A GetCr GetCr i
+A GetSysSp GetSysSp i
+B Exception Exception v
+A ReturnFromException ReturnFromException v
+A closeTh closeTh i i
+A _get_errno _get_errno i
+A _get_error _get_error i i
+A EnablePAD EnablePAD v
+A DisablePAD DisablePAD v
+B undelete undelete i z
+A PAD_init PAD_init i i i
+A PAD_dr PAD_dr i
+A SystemError !
+A _boot _boot v
+A Krom2RawAdd Krom2RawAdd i i
+A Krom2RawAdd2 Krom2RawAdd2 i i
+B rename bu_rename i z z
+B ioctl bu_ioctl i i i i
+A EnterCriticalSection EnterCriticalSection i
+A ExitCriticalSection ExitCriticalSection v
+A SwEnterCriticalSection SwEnterCriticalSection v
+A SwExitCriticalSection SwExitCriticalSection v
+A InitCARD InitCARD v i
+A StartCARD StartCARD v
+A StopCARD StopCARD v
+A _bu_init _bu_init v
+A FlushCache FlushCache v
+A ChangeClearPAD ChangeClearPAD v i
+A ChangeClearRCnt ChangeClearRCnt v i i
+A _96_remove _96_remove v
+A _96_init _96_init v
+A MemCardInit MemCardInit v i
+A MemCardEnd MemCardEnd v
+A MemCardStart MemCardStart v
+A MemCardStop MemCardStop v
+A MemCardExist MemCardExist i i
+A MemCardAccept MemCardAccept i i
+A MemCardSync MemCardSync i i x:w x:w
+A MemCardCallback MemCardCallback fM fM
+A MemCardOpen MemCardOpen i i z i
+A MemCardReadData MemCardReadData i O:a2 i i
+A MemCardWriteData MemCardWriteData i E:a2 i i
+A MemCardClose MemCardClose v
+A MemCardReadFile MemCardReadFile i i z O:a4 i i
+A MemCardWriteFile MemCardWriteFile i i z E:a4 i i
+A MemCardCreateFile MemCardCreateFile i i z i
+A MemCardDeleteFile MemCardDeleteFile i i z
+A MemCardFormat MemCardFormat i i
+A MemCardUnformat MemCardUnformat i i
+A MemCardGetDirentry MemCardGetDirentry i i z o:DIRENTRY*a5 x:w i i
+A McxStartCom McxStartCom v
+A McxStopCom McxStopCom v
+A McxSync McxSync i i x:w x:w
+A McxGetApl McxGetApl i i x:w
+A McxExecApl McxExecApl i i i i
+A McxGetTime McxGetTime i i x:b
+A McxGetMem McxGetMem i i x:b i i
+A McxSetMem McxSetMem i i x:b i i
+A McxShowTrans McxShowTrans i i i i
+A McxHideTrans McxHideTrans i i
+A McxCurrCtrl McxCurrCtrl i i i i i
+A McxSetLED McxSetLED i i i
+A McxGetSerial McxGetSerial i i x:w
+A McxExecFlag McxExecFlag i i i i
+A McxAllInfo McxAllInfo i i x:b
+A McxFlashAcs McxFlashAcs i i i
+A McxReadDev McxReadDev i i i x:b x:b
+A McxWriteDev McxWriteDev i i i x:b x:b
+A McxGetUIFS McxGetUIFS i i x:b
+A McxSetUIFS McxSetUIFS i i x:b
+A McxSetTime McxSetTime i i x:b
+A McxCardType McxCardType i i
+A McGuiSave McGuiSave i i
+A McGuiLoad McGuiLoad i i
+A McGuiSetExternalFont McGuiSetExternalFont i i i
+P rsin rsin i i
+P rcos rcos i i
+P csin ps1_csin i i
+P ccos ps1_ccos i i
+P catan ps1_catan i i
+P catan2 catan2 i i i
+P ratan2 ratan2 i i i
+P SquareRoot0 SquareRoot0 i i
+P SquareRoot12 SquareRoot12 i i
+P InvSquareRoot InvSquareRoot i i x:w x:w
+P VectorNormal VectorNormal i x:VECTOR x:VECTOR
+P VectorNormalS VectorNormalS i x:VECTOR x:SVECTOR
+P VectorNormalSS VectorNormalSS i x:SVECTOR x:SVECTOR
+P Square0 Square0 v x:VECTOR x:VECTOR
+P Square12 Square12 v x:VECTOR x:VECTOR
+P OuterProduct0 OuterProduct0 v x:VECTOR x:VECTOR x:VECTOR
+P OuterProduct12 OuterProduct12 v x:VECTOR x:VECTOR x:VECTOR
+P LoadAverage0 LoadAverage0 v x:VECTOR x:VECTOR i i x:VECTOR
+P LoadAverage12 LoadAverage12 v x:VECTOR x:VECTOR i i x:VECTOR
+P LoadAverageShort0 LoadAverageShort0 v x:SVECTOR x:SVECTOR i i x:SVECTOR
+P LoadAverageShort12 LoadAverageShort12 v x:SVECTOR x:SVECTOR i i x:SVECTOR
+P MatrixNormal MatrixNormal =1 x:MATRIX x:MATRIX
+P MatrixNormal_0 MatrixNormal_0 =1 x:MATRIX x:MATRIX
+P MatrixNormal_1 MatrixNormal_1 =1 x:MATRIX x:MATRIX
+P MatrixNormal_2 MatrixNormal_2 =1 x:MATRIX x:MATRIX
+P RotMatrixZYX RotMatrixZYX =1 x:SVECTOR x:MATRIX
+P RotMatrix_gte RotMatrix_gte =1 x:SVECTOR x:MATRIX
+P RotMatrixZYX_gte RotMatrixZYX_gte =1 x:SVECTOR x:MATRIX
+P RotMatrixYXZ_gte RotMatrixYXZ_gte =1 x:SVECTOR x:MATRIX
+P RotMatrix RotMatrix =1 x:SVECTOR x:MATRIX
+P RotMatrixYXZ RotMatrixYXZ =1 x:SVECTOR x:MATRIX
+P RotMatrixX RotMatrixX =1 i x:MATRIX
+P RotMatrixY RotMatrixY =1 i x:MATRIX
+P RotMatrixZ RotMatrixZ =1 i x:MATRIX
+P TransMatrix TransMatrix =0 x:MATRIX x:VECTOR
+P ScaleMatrix ScaleMatrix =0 x:MATRIX x:VECTOR
+P ScaleMatrixL ScaleMatrixL =0 x:MATRIX x:VECTOR
+P TransposeMatrix TransposeMatrix =1 x:MATRIX x:MATRIX
+P MulMatrix0 MulMatrix0 =2 x:MATRIX x:MATRIX x:MATRIX
+P MulMatrix MulMatrix =1 x:MATRIX x:MATRIX
+P MulMatrix2 MulMatrix2 =1 x:MATRIX x:MATRIX
+P MulRotMatrix0 MulRotMatrix0 =1 x:MATRIX x:MATRIX
+P MulRotMatrix MulRotMatrix =0 x:MATRIX
+P SetMulMatrix SetMulMatrix =1 x:MATRIX x:MATRIX
+P CompMatrix CompMatrix =2 x:MATRIX x:MATRIX x:MATRIX
+P ApplyMatrix ApplyMatrix =2 x:MATRIX x:SVECTOR x:VECTOR
+P ApplyMatrixLV ApplyMatrixLV =2 x:MATRIX x:VECTOR x:VECTOR
+P ApplyRotMatrix ApplyRotMatrix =1 x:SVECTOR x:VECTOR
+P ApplyRotMatrixLV ApplyRotMatrixLV =1 x:VECTOR x:VECTOR
+P ApplyMatrixSV ApplyMatrixSV =2 x:MATRIX x:SVECTOR x:SVECTOR
+P PushMatrix PushMatrix v
+P PopMatrix PopMatrix v
+P ReadRotMatrix ReadRotMatrix v x:MATRIX
+P ReadLightMatrix ReadLightMatrix v x:MATRIX
+P ReadColorMatrix ReadColorMatrix v x:MATRIX
+P InitGeom InitGeom v
+P SetGeomOffset SetGeomOffset v i i
+P SetGeomScreen SetGeomScreen v i
+P ReadGeomOffset ReadGeomOffset v x:w x:w
+P SetRotMatrix SetRotMatrix v x:MATRIX
+P SetLightMatrix SetLightMatrix v x:MATRIX
+P SetColorMatrix SetColorMatrix v x:MATRIX
+P SetTransMatrix SetTransMatrix v x:MATRIX
+P SetTransVector SetTransVector v x:VECTOR
+P SetBackColor SetBackColor v i i i
+P SetFarColor SetFarColor v i i i
+P SetFogNear SetFogNear v i i
+P SetFogFar SetFogFar v i i
+P SetFogNearFar SetFogNearFar v i i i
+P SetDQA SetDQA v i
+P SetDQB SetDQB v i
+P ReadGeomScreen ReadGeomScreen i
+P SetVertex0 SetVertex0 v x:SVECTOR
+P SetVertex1 SetVertex1 v x:SVECTOR
+P SetVertex2 SetVertex2 v x:SVECTOR
+P SetVertexTri SetVertexTri v x:SVECTOR x:SVECTOR x:SVECTOR
+P SetRGBcd SetRGBcd v x:CVECTOR
+P SetRGBfifo SetRGBfifo v x:CVECTOR x:CVECTOR x:CVECTOR
+P SetIR0 SetIR0 v i
+P SetIR123 SetIR123 v i i i
+P SetSZfifo3 SetSZfifo3 v i i i
+P SetSZfifo4 SetSZfifo4 v i i i i
+P SetSXSYfifo SetSXSYfifo v i i i
+P SetRii SetRii v i i i
+P SetMAC123 SetMAC123 v i i i
+P RotTransPers RotTransPers i x:SVECTOR x:w x:w x:w
+P RotTransPers3 RotTransPers3 i x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w
+P RotTransPers4 RotTransPers4 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w
+P RotAverage3 RotAverage3 i x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w
+P RotAverage4 RotAverage4 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w
+P RotAverageNclip3 RotAverageNclip3 i x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w
+P RotAverageNclip4 RotAverageNclip4 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w x:w
+P RotAverageNclipColorCol3 RotAverageNclipColorCol3 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR x:w x:w x:w x:CVECTOR x:CVECTOR x:CVECTOR x:w x:w
+P RotTrans RotTrans v x:SVECTOR x:VECTOR x:w
+P RotTransSV RotTransSV v x:SVECTOR x:SVECTOR x:w
+P NormalClip NormalClip i i i i
+P NormalClipS NormalClipS i
+P AverageZ3 AverageZ3 i i i i
+P AverageZ4 AverageZ4 i i i i i
+P AverageSZ3 AverageSZ3 i
+P AverageSZ4 AverageSZ4 i
+P LocalLight LocalLight v x:SVECTOR x:VECTOR
+P NormalColor NormalColor v x:SVECTOR x:CVECTOR
+P NormalColor3 NormalColor3 v x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR x:CVECTOR x:CVECTOR
+P NormalColorDpq NormalColorDpq v x:SVECTOR x:CVECTOR i x:CVECTOR
+P NormalColorDpq3 NormalColorDpq3 v x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR i x:CVECTOR x:CVECTOR x:CVECTOR
+P NormalColorCol NormalColorCol v x:SVECTOR x:CVECTOR x:CVECTOR
+P NormalColorCol3 NormalColorCol3 v x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR x:CVECTOR x:CVECTOR x:CVECTOR
+P ColorDpq ColorDpq v x:VECTOR x:CVECTOR i x:CVECTOR
+P ColorCol ColorCol v x:VECTOR x:CVECTOR x:CVECTOR
+P DpqColor DpqColor v x:CVECTOR i x:CVECTOR
+P DpqColor3 DpqColor3 v x:CVECTOR x:CVECTOR x:CVECTOR i x:CVECTOR x:CVECTOR x:CVECTOR
+P Intpl Intpl v x:SVECTOR i x:CVECTOR
+P RotTransPers_nom RotTransPers_nom i x:SVECTOR
+P RotTransPers3_nom RotTransPers3_nom i x:SVECTOR x:SVECTOR x:SVECTOR
+P RotTransPers4_nom RotTransPers4_nom i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR
+P RotAverage3_nom RotAverage3_nom i x:SVECTOR x:SVECTOR x:SVECTOR
+P RotNclip3_nom RotNclip3_nom i x:SVECTOR x:SVECTOR x:SVECTOR
+P RotAverageNclip3_nom RotAverageNclip3_nom i x:SVECTOR x:SVECTOR x:SVECTOR
+P RotTrans_nom RotTrans_nom v x:SVECTOR
+P RotAverageNclipColorCol3_nom RotAverageNclipColorCol3_nom i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR
+P RotAverageNclipColorDpq3_nom RotAverageNclipColorDpq3_nom i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR
+P RotColorDpq_nom RotColorDpq_nom i x:SVECTOR x:SVECTOR x:CVECTOR
+P RotColorDpq3_nom RotColorDpq3_nom i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR
+P RotNclip3 RotNclip3 i x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w
+P RotNclip4 RotNclip4 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w x:w x:w
+P RotAverageNclipColorDpq3 RotAverageNclipColorDpq3 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR x:w x:w x:w x:CVECTOR x:CVECTOR x:CVECTOR x:w x:w
+P RotColorDpq RotColorDpq i x:SVECTOR x:SVECTOR x:CVECTOR x:w x:CVECTOR x:w
+P RotColorDpq3 RotColorDpq3 i x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:SVECTOR x:CVECTOR x:w x:w x:w x:CVECTOR x:CVECTOR x:CVECTOR x:w
+P RotTransPersN RotTransPersN v x:SVECTOR x:DVECTOR x:h x:h x:h i
+P RotTransPers3N RotTransPers3N v x:SVECTOR x:DVECTOR x:h x:h i
+P TransRotPers TransRotPers i x:SVECTOR x:w x:w x:w
+P TransRotPers3 TransRotPers3 i x:SVECTOR x:SVECTOR x:SVECTOR x:w x:w x:w x:w x:w
+P TransRot_32 TransRot_32 v x:VECTOR x:VECTOR x:w
+P RotMatrixC RotMatrixC =1 x:SVECTOR x:MATRIX
+P RotMatrixXZY RotMatrixXZY =1 x:SVECTOR x:MATRIX
+P RotMatrixYZX RotMatrixYZX =1 x:SVECTOR x:MATRIX
+P RotMatrixZXY RotMatrixZXY =1 x:SVECTOR x:MATRIX
+P SetMulRotMatrix SetMulRotMatrix =0 x:MATRIX
+P SquareSL0 SquareSL0 =1 x:SVECTOR x:VECTOR
+P SquareSL12 SquareSL12 =1 x:SVECTOR x:VECTOR
+P SquareSS0 SquareSS0 =1 x:SVECTOR x:SVECTOR
+P SquareSS12 SquareSS12 =1 x:SVECTOR x:SVECTOR
+P ReadRGBfifo ReadRGBfifo v x:CVECTOR x:CVECTOR x:CVECTOR
+P ReadSXSYfifo ReadSXSYfifo v x:w x:w x:w
+P ReadSZfifo3 ReadSZfifo3 v x:w x:w x:w
+P ReadSZfifo4 ReadSZfifo4 v x:w x:w x:w x:w
+A ResetGraph !
+A SetGraphDebug !
+A SetGraphReverse !
+A SetGraphQueue !
+A GetGraphType !
+A GetGraphDebug !
+A SetDispMask !
+A DrawSync !
+A DrawSyncCallback !
+A ClearImage !
+A ClearImage2 !
+A LoadImage !
+A LoadImage2 !
+A StoreImage !
+A StoreImage2 !
+A MoveImage !
+A MoveImage2 !
+A ClearOTag !
+A ClearOTagR !
+A DrawPrim !
+A DrawOTag !
+A DrawOTag2 !
+A DrawOTagIO !
+A DrawOTagEnv !
+A PutDrawEnv !
+A PutDispEnv !
+A GetDrawEnv !
+A GetDrawEnv2 !
+A GetDispEnv !
+A GetODE !
+A IsIdleGPU !
+A BreakDraw !
+A ContinueDraw !
+A DesablePAD DisablePAD v
+A DesableTAP DisableTAP v
+A DesableGUN PadRemoveGun v
+A StartGun StartGUN i
+A StopGun StopGUN v
+A SelectGun SelectGUN v i i
+A DsIntstr DsInstr z i
+A McxFlushAcs McxFlashAcs i i i
+A McxGetApr McxGetApl i i x:w
+A McxExecApr McxExecApl i i i i
+A SpuReadDecodeData SpuReadDecodedData i o:SpuDecodeData i
+A InitCARD2 InitCARD v i
+A StartCARD2 StartCARD v
+A StopCARD2 StopCARD v
+A InitPAD2 !InitPAD
+A StartPAD2 StartPAD i
+A StopPAD2 StopPAD v
+A PAD_init2 PAD_init i i i
+B erase2 bu_erase i z
+B delete bu_erase i z
+B firstfile2 bu_firstfile =1 z o:DIRENTRY
+A SsVabOpenHeadWithMode SsVabOpenHead i E:pt_vh(a0) i
+A StCdInterrupt2 StCdInterrupt v
+A _SpuInit SpuInit v
+A _SsInit SsInit v
+A _SpuRGetAllKeysStatus SpuRGetAllKeysStatus v i i O:a1-a0+1

@@ -16,7 +16,7 @@ void port_quadro(void) { pad64_passo(); cd64_passo(4);
 }
 int main(void) {
     debug_init_isviewer(); debug_init_usblog(); joypad_init(); dfs_init(DFS_DEFAULT_LOCATION); cartao_init("PORT");
-    if (ha("rom:/disco.pak")) disco_init("rom:/disco.pak"); else debugf("sem disco.pak: ver o Makefile\n");
+    if (ha("rom:/d/disco.tab")) disco_init("rom:/d"); else debugf("sem os arquivos do disco: ver o Makefile\n");
 #ifdef KIT_som
     if (ha("rom:/s/bancos.tab")) { som_init(&(SomCfg){ .pasta = "rom:/s" }); disco_espera = som_enche; } else debugf("sem bancos de som: ver o Makefile\n");
 #endif

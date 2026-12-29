@@ -10,7 +10,7 @@ O jogo decompilado inclui `<libgpu.h>`, `<libsnd.h>` ou `<psxsdk/libgs.h>` e enc
 | `libgpu` | `desenho/` | completa, menos `OpenTMD` e `ReadTMD` (os modelos TMD entram pela `libgs`) |
 | `libgs` | `desenho/psyq_gs` | completa, menos PMD (`GsLinkObject3`, `GsSortObject3`). A divisão automática de polígonos pelo atributo é ignorada |
 | `libsnd`, `libspu` | `som/` | completas, com as ressalvas abaixo |
-| `libcd`, `libds` | `sistema/` | completas, lendo do `disco.pak` |
+| `libcd`, `libds` | `sistema/` | completas, lendo os arquivos do disco |
 | `libpress` | `dados/` | MDEC e codificador de som |
 | `libmcrd`, `libcard` | `sistema/` | completas, no Controller Pak |
 | `libapi`, `libetc` | `sistema/` | eventos, linhas de execução, contadores, controle |
@@ -42,7 +42,7 @@ Existem para o jogo compilar e seguir em frente:
 
 - **Seno exato.** `RotMatrix` e parentes agora dão o mesmo que a biblioteca 4.4 do PS1. Antes havia diferença de até 13 em 4096. Se o seu jogo foi acertado com a tabela antiga, compile com `-DGTE64_SENO_ANTIGO`.
 - **Jogo com endereço fixo.** `KIT_RAM_PS1 = 1` no Makefile deixa livres os primeiros 2 MB, onde o PS1 tinha a memória, e põe o programa acima deles. Pede o Expansion Pak.
-- **Filme em `St*`.** O arquivo precisa entrar no `disco.pak`: `--com "*.STR"`. É lento; o caminho bom continua sendo `dados/filme.py`.
+- **Filme em `St*`.** O arquivo precisa entrar na pasta do disco: `--com "*.STR"`. É lento; o caminho bom continua sendo `dados/filme.py`.
 - **SDK sem o remendo do eco.** O som agora funciona nele, só que sem eco.
 - **`novo/prepara.py`** copia os fontes de uma decompilação, troca as macros `gte_*` em assembly pelas do kit e lista o que ainda falta.
 
@@ -60,7 +60,7 @@ The decompiled game includes `<libgpu.h>`, `<libsnd.h>` or `<psxsdk/libgs.h>` an
 | `libgpu` | `desenho/` | complete except `OpenTMD` and `ReadTMD` (TMD models go through `libgs`) |
 | `libgs` | `desenho/psyq_gs` | complete except PMD (`GsLinkObject3`, `GsSortObject3`). Automatic polygon division by attribute is ignored |
 | `libsnd`, `libspu` | `som/` | complete, with the caveats below |
-| `libcd`, `libds` | `sistema/` | complete, reading from `disco.pak` |
+| `libcd`, `libds` | `sistema/` | complete, reading the loose disc files |
 | `libpress` | `dados/` | MDEC and sound encoder |
 | `libmcrd`, `libcard` | `sistema/` | complete, on the Controller Pak |
 | `libapi`, `libetc` | `sistema/` | events, threads, counters, controller |

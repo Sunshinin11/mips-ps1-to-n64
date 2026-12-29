@@ -1,5 +1,5 @@
 diff --git a/include/mixer.h b/include/mixer.h
-index ecf10c5a1..99b79b3a9 100644
+index ecf10c5a..99b79b3a 100644
 --- a/include/mixer.h
 +++ b/include/mixer.h
 @@ -651,6 +651,14 @@ void mixer_poll(int16_t *out, int nsamples);
@@ -17,8 +17,21 @@ index ecf10c5a1..99b79b3a9 100644
  /**
   * @brief Callback invoked by mixer_poll at a specified time
   * 
+diff --git a/include/samplebuffer.h b/include/samplebuffer.h
+index 35a10f04..85018841 100644
+--- a/include/samplebuffer.h
++++ b/include/samplebuffer.h
+@@ -37,7 +37,7 @@ typedef uint32_t sample_ptr_t;
+  * wrap. Matches one MIX_CHANNEL input span plus RSP sample-cache overread.
+  * Also the default size of the mirrored tail (see #samplebuffer_t::margin_units).
+  */
+-#define SAMPLEBUFFER_MARGIN_UNITS  128
++#define SAMPLEBUFFER_MARGIN_UNITS  512
+ 
+ /** @brief Units that #samplebuffer_prefetch keeps ready ahead of the mixer. */
+ #define SAMPLEBUFFER_PREFETCH_UNITS      SAMPLEBUFFER_MARGIN_UNITS
 diff --git a/src/audio/mixer.c b/src/audio/mixer.c
-index 7fc80db9b..099a06ad6 100644
+index 7fc80db9..099a06ad 100644
 --- a/src/audio/mixer.c
 +++ b/src/audio/mixer.c
 @@ -1937,6 +1937,10 @@ static void mixer_refresh_max_ns(int ch) {
@@ -93,7 +106,7 @@ index 7fc80db9b..099a06ad6 100644
  		short *buf = audio_write_begin();
  		mixer_poll_async(buf, audio_get_buffer_length());
 diff --git a/src/video/fmv.c b/src/video/fmv.c
-index a98516ba3..9552a8126 100644
+index a98516ba..9552a812 100644
 --- a/src/video/fmv.c
 +++ b/src/video/fmv.c
 @@ -224,10 +224,8 @@ void fmv_play(const char *video_fn, const fmv_parms_t *parms)
@@ -110,10 +123,10 @@ index a98516ba3..9552a8126 100644
              }
  
 diff --git a/tools/audioconv64/audioconv64.cpp b/tools/audioconv64/audioconv64.cpp
-index 0d023cb41..315edcc33 100644
+index 0d023cb4..27843f2e 100644
 --- a/tools/audioconv64/audioconv64.cpp
 +++ b/tools/audioconv64/audioconv64.cpp
-@@ -109,6 +109,7 @@ void usage_compress(void)
+@@ -109,12 +109,14 @@ void usage_compress(void)
  	printf("\n");
  	printf("It is also possible to specify additional compression flags, separated by commas:\n");
  	printf("\n");
@@ -121,7 +134,14 @@ index 0d023cb41..315edcc33 100644
  	printf("     vadpcm,huffman=true    Enable Huffman compression in VADPCM.\n");
  	printf("                            (default: true for wav64, false for xm64))\n");
  	printf("     vadpcm,bits=<2|3|4>    Specify how many bits per sample use in VADPCM coding (default: 4)\n");
-@@ -331,6 +332,8 @@ int main(int argc, char *argv[]) {
+ 	printf("                            For values less than 4, huffman compression should be enabled.\n");
+ 	printf("     ulc,mode=<vbr|abr|cbr> Select ULC rate-control mode (default: vbr)\n");
+ 	printf("     ulc,quality=<1..100>   Set ULC VBR quality (default: 50)\n");
++	printf("     opus,space=<0.5..4>    Multiply the automatic Opus bitrate (default: 1)\n");
+ 	printf("     ulc,bitrate=<kbps>     Set ULC ABR/CBR bitrate (default: 64)\n");
+ 	printf("\n");
+ }
+@@ -331,6 +333,8 @@ int main(int argc, char *argv[]) {
  							fprintf(stderr, "invalid value for compression option 'huffman': %s\n", value);
  							return 1;
  						}
@@ -130,11 +150,25 @@ index 0d023cb41..315edcc33 100644
  					} else if (!strcmp(key, "bits")) {
  						if (*flag_compress != 1) {
  							fprintf(stderr, "compression option 'bits' only allowed for VADPCM (%s 1)\n", argv[i-1]);
+@@ -353,6 +357,13 @@ int main(int argc, char *argv[]) {
+ 							fprintf(stderr, "invalid value for ULC compression option 'mode': %s\n", value);
+ 							return 1;
+ 						}
++					} else if (!strcmp(key, "space")) {
++						char extra;
++						if (*flag_compress != 3 || sscanf(value, "%f%c", &flag_wav_compress_opus_space, &extra) != 1 ||
++							flag_wav_compress_opus_space < 0.5f || flag_wav_compress_opus_space > 4.0f) {
++							fprintf(stderr, "invalid Opus space (expected 0.5..4): %s\n", value);
++							return 1;
++						}
+ 					} else if (!strcmp(key, "quality")) {
+ 						char extra;
+ 						if (*flag_compress != 2 || sscanf(value, "%f%c", &flag_wav_compress_ulc_quality, &extra) != 1 ||
 diff --git a/tools/audioconv64/audioconv64.h b/tools/audioconv64/audioconv64.h
-index caf722d96..20c5ae4e4 100644
+index caf722d9..822e4bb4 100644
 --- a/tools/audioconv64/audioconv64.h
 +++ b/tools/audioconv64/audioconv64.h
-@@ -68,6 +68,7 @@ extern bool flag_wav_looping;
+@@ -68,10 +68,12 @@ extern bool flag_wav_looping;
  extern int flag_wav_looping_offset;
  extern int flag_wav_compress;
  extern int flag_wav_compress_vadpcm_huffman;
@@ -142,8 +176,13 @@ index caf722d96..20c5ae4e4 100644
  extern int flag_wav_compress_vadpcm_bits;
  extern ulc_mode_t flag_wav_compress_ulc_mode;
  extern float flag_wav_compress_ulc_bitrate;
+ extern float flag_wav_compress_ulc_quality;
++extern float flag_wav_compress_opus_space;
+ extern int flag_wav_resample;
+ extern double flag_wav_seek_interval_sec;
+ extern const char *flag_wav_seek_file;
 diff --git a/tools/audioconv64/conv_wav64.cpp b/tools/audioconv64/conv_wav64.cpp
-index fdf5f8fd3..d43f5985a 100644
+index fdf5f8fd..3fae8960 100644
 --- a/tools/audioconv64/conv_wav64.cpp
 +++ b/tools/audioconv64/conv_wav64.cpp
 @@ -36,6 +36,7 @@
@@ -154,7 +193,7 @@ index fdf5f8fd3..d43f5985a 100644
  
  // Shared parsing helpers for --wav-seek (same syntax as videoconv64 --seek)
  #include "../common/seekfile.cpp"
-@@ -44,6 +45,7 @@ bool flag_wav_looping = false;
+@@ -44,10 +45,12 @@ bool flag_wav_looping = false;
  int flag_wav_looping_offset = 0;
  int flag_wav_compress = 1;
  int flag_wav_compress_vadpcm_huffman = -1;
@@ -162,7 +201,12 @@ index fdf5f8fd3..d43f5985a 100644
  int flag_wav_compress_vadpcm_bits = 4;
  ulc_mode_t flag_wav_compress_ulc_mode = ULC_MODE_VBR;
  float flag_wav_compress_ulc_bitrate = 64.0f;
-@@ -450,6 +452,11 @@ bool wav64_write(const char *infn, const char *outfn, FILE *out, wav_data_t* wav
+ float flag_wav_compress_ulc_quality = 50.0f;
++float flag_wav_compress_opus_space = 1.0f;
+ int flag_wav_resample = 0;
+ double flag_wav_seek_interval_sec = 0.0;
+ const char *flag_wav_seek_file = NULL;
+@@ -450,6 +453,11 @@ bool wav64_write(const char *infn, const char *outfn, FILE *out, wav_data_t* wav
  				free(destchan);
  				break;
  			}
@@ -174,8 +218,17 @@ index fdf5f8fd3..d43f5985a 100644
  			if (!skip_points.empty()) {
  				// Compute decoder states at all skip points in a single forward pass.
  				// We need the state at the *beginning* of the target VADPCM frame N,
+@@ -879,7 +887,7 @@ bool wav64_write(const char *infn, const char *outfn, FILE *out, wav_data_t* wav
+ 
+ 		// Automatic bitrate calculation for "good quality". This is the same
+ 		// algorithm libopus selects when setting OPUS_AUTO bitrate.
+-		int bitrate_bps = 60*FRAMES_PER_SECOND + flag_wav_resample * wav->channels;
++		int bitrate_bps = (60*FRAMES_PER_SECOND + flag_wav_resample * wav->channels) * flag_wav_compress_opus_space;
+ 		if (flag_verbose)
+ 			fprintf(stderr, "  opus bitrate: %d bps\n", bitrate_bps);
+ 
 diff --git a/tools/audioconv64/huff_vadpcm.c b/tools/audioconv64/huff_vadpcm.c
-index 9662af654..198a2e0d3 100644
+index 9662af65..198a2e0d 100644
 --- a/tools/audioconv64/huff_vadpcm.c
 +++ b/tools/audioconv64/huff_vadpcm.c
 @@ -132,6 +132,13 @@ void calculate_frequencies(uint8_t *input_data, int data_len, HuffFreq *freq) {
@@ -194,7 +247,7 @@ index 9662af654..198a2e0d3 100644
  
 diff --git a/tools/audioconv64/vadpcm_search.h b/tools/audioconv64/vadpcm_search.h
 new file mode 100644
-index 000000000..e9eccd728
+index 00000000..e9eccd72
 --- /dev/null
 +++ b/tools/audioconv64/vadpcm_search.h
 @@ -0,0 +1,49 @@

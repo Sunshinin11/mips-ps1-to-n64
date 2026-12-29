@@ -29,10 +29,10 @@ $(BUILD_DIR)/hello.S: $(BUILD_DIR)/hello.json $(ROOT)/ps1aot.py $(ROOT)/translat
 	$(PYTHON) $(ROOT)/translate.py $< $(BUILD_DIR)
 $(BUILD_DIR)/hello.o: $(BUILD_DIR)/hello.S
 	$(N64_CC) -march=vr4300 -mabi=o64 -G 0 -c $< -o $@
-# GTE: as contas usadas pelo jogo (gte_ops.c, gte_ops.S). O codigo do jogo conta que elas nao mexem em registrador nenhum
+# GTE: as contas usadas pelo jogo (gte_ops.c, gte_ops.S)
 $(BUILD_DIR)/gte_ops.c $(BUILD_DIR)/gte_ops.S: $(BUILD_DIR)/hello.S
 $(BUILD_DIR)/gte_ops.o: $(BUILD_DIR)/gte_ops.c
-	$(CC) $(CFLAGS) $(foreach r,2 3 4 5 6 7 8 9 10 11 12 13 14 15 24 25,-fcall-saved-$(r)) -c $< -o $@
+	$(CC) $(CFLAGS) -c $< -o $@
 $(BUILD_DIR)/gte_ops_s.o: $(BUILD_DIR)/gte_ops.S
 	$(N64_CC) -march=vr4300 -mabi=o64 -G 0 -I$(ROOT)/gte -c $< -o $@
 $(BUILD_DIR)/gte64.o: $(ROOT)/gte/gte64.c

@@ -79,3 +79,8 @@ Turns PS1 disc data into N64 formats **on the PC**, before building the ROM. The
 **Usage:** see the commands above. With `sistema/psyq64.c`, the game's own `CdControl` plays the right music with no further changes. Music, speech and video need the `.bin`/`.cue` image; a 2048-byte `.iso` has lost those sectors. Video needs ffmpeg.
 
 **What it does not do:** per-color semi-transparency (`tim.py lista` tells which textures use it), video outside the common STR format, CD audio tracks and 8-bit XA. A TIM without its own palette comes out in grayscale. Song looping is still requested by the game, as on the PS1. The output belongs to the game: do not publish it.
+
+## Imagens comprimidas no RSP
+
+`rsp_mdec64.S` faz o papel do MDEC do PS1: le a lista de codigos, desfaz a quantizacao, faz a transformada inversa e monta as cores. `DecDCTout` usa ele sozinho em 15 bits; em 24 bits a conta continua na CPU.
+Medido no emulador, 320x240: 42 ms por imagem, contra 284 ms na CPU. `testes/mdec_rsp` compara os dois ponto a ponto (diferenca maxima de 1 passo em 31 por cor). Ponha fundos do seu jogo em `testes/mdec_rsp/filesystem/imagens/00.bs`, `01.bs`...

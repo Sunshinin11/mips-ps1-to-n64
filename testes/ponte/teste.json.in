@@ -1,0 +1,4 @@
+{ "gte": true,
+  "images": [ { "name": "main", "file": "teste.exe", "resident": true },
+              { "name": "filho", "file": "filho.exe" }, { "name": "mod1", "file": "mod1.bin", "base": "0x80100000", "entry": ["0x80100000"] }, { "name": "mod2", "file": "mod2.bin", "base": "0x80100000", "entry": ["0x80100000"] } ],
+  "ponte": { "simbolos": "nomes.txt", "exe": "TESTE.EXE" } }

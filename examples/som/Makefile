@@ -12,12 +12,13 @@ $(BUILD_DIR)/som.dfs: filesystem/s/bancos.tab filesystem/banco.vab
 $(BUILD_DIR)/%.o: $(SOM)/%.c
 	@mkdir -p $(dir $@); $(CC) -c $(CFLAGS) -o $@ $<
 # o microcodigo precisa estar ao lado dos fontes para a regra do SDK
-rsp_eco64.S: $(SOM)/rsp_eco64.S
+rsp_eco64.S rsp_viva64.S: %: $(SOM)/%
 	cp $< $@
 $(BUILD_DIR)/rsp_eco64.o: rsp_eco64.S
-$(BUILD_DIR)/som.elf: $(BUILD_DIR)/main.o $(BUILD_DIR)/som64.o $(BUILD_DIR)/eco64.o $(BUILD_DIR)/rsp_eco64.o
+$(BUILD_DIR)/rsp_viva64.o: rsp_viva64.S
+$(BUILD_DIR)/som.elf: $(BUILD_DIR)/main.o $(BUILD_DIR)/som64.o $(BUILD_DIR)/eco64.o $(BUILD_DIR)/rsp_eco64.o $(BUILD_DIR)/rsp_viva64.o
 som.z64: N64_ROM_TITLE = "SOM64"
 som.z64: $(BUILD_DIR)/som.dfs
 clean:
-	rm -rf $(BUILD_DIR) filesystem rsp_eco64.S *.z64
+	rm -rf $(BUILD_DIR) filesystem rsp_eco64.S rsp_viva64.S *.z64
 .PHONY: all clean

@@ -1,0 +1,7 @@
+build/
+*.z64
+filesystem/
+audio/
+filmes/
+originais/
+codigo/

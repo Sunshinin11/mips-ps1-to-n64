@@ -11,13 +11,13 @@ FONTES = $(wildcard src/*.c)
 all: @ARQ@.z64
 $(BUILD_DIR)/@ARQ@.elf: $(FONTES:%.c=$(BUILD_DIR)/%.o) $(KIT_OBJ)
 # dados convertidos do SEU disco: descomente e ajuste. Nada disto vai para o repositorio
-# filesystem/disco.pak: jogo.cue
-#	mkdir -p filesystem $(BUILD_DIR); cc -O2 -o $(BUILD_DIR)/disco $(KIT)/sistema/disco.c; $(BUILD_DIR)/disco $< $@
+# filesystem/d/disco.tab: jogo.cue
+#	mkdir -p filesystem $(BUILD_DIR); cc -O2 -o $(BUILD_DIR)/disco $(KIT)/sistema/disco.c; $(BUILD_DIR)/disco $< filesystem/d
 # filesystem/s/bancos.tab: bancos
 #	python3 $(KIT)/som/vab.py filesystem/s $<
 filesystem/leia.txt:
 	@mkdir -p filesystem; echo "@NOME@" > $@
-$(BUILD_DIR)/@ARQ@.dfs: filesystem/leia.txt $(wildcard filesystem/* filesystem/*/*)
+$(BUILD_DIR)/@ARQ@.dfs: filesystem/leia.txt $(KIT_DADOS) $(shell find filesystem -type f 2>/dev/null)
 @ARQ@.z64: N64_ROM_TITLE = "@NOME@"
 @ARQ@.z64: N64_ROM_CONTROLLER1 = n64,pak=controller
 @ARQ@.z64: $(BUILD_DIR)/@ARQ@.dfs

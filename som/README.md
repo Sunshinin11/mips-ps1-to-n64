@@ -24,6 +24,7 @@ Cada suspeita foi medida com o jogo original rodando num emulador de PS1 ao lado
 | `sdk/aplica.sh`, `sdk/som.patch` | corrige o SDK: tradução direta do ADPCM, fila de som sempre cheia, conversor que não cai com sons constantes |
 | `vab.py` | bancos do PS1 (`.VH`+`.VB` ou `.VAB`) → amostras do N64 |
 | `som64.c`, `som64.h` | toca as notas: volume, posição, tom e subida/queda (ADSR) do banco; e uma música em arquivo |
+| `rsp_viva64.S` | amostra que não foi convertida: o RSP abre o ADPCM original do PS1, sem comprimir de novo. Idêntico ao processador, amostra por amostra (`testes/viva`) |
 | `eco64.c`, `rsp_eco64.S` | eco por voz, com os nove modos da biblioteca do PS1, calculado no RSP |
 | `psyq_som.c` | os nomes que o jogo já chama: `SsUtKeyOnV`, `SpuSetVoiceAttr`, `SpuSetReverbModeParam`... |
 | `mede.py` | compara a gravação do port com a do original e diz se há chiado, estouro, falha ou atraso |

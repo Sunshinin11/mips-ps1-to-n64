@@ -1,41 +1,44 @@
 #include <libdragon.h>
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "disco64.h"
-#include "lz64.h"
-static int s_fd = -1; static uint32_t s_na, s_nb, s_tb, *s_of; static DiscoArq *s_a;
-static uint8_t *s_blk, *s_cru; static int64_t s_tem = -1;      /* ultimo bloco aberto: leituras de um setor por vez nao abrem de novo */
+static char s_p[32]; static uint32_t s_na; static DiscoArq *s_a;
+static int s_fd = -1; static const DiscoArq *s_ab;             /* o arquivo aberto: os jogos leem um setor atras do outro */
+static uint8_t *s_int; static uint32_t s_tint;                   /* arquivo que voce comprimiu a mao com mkasset: fica inteiro na memoria enquanto o jogo le dele */
 void (*disco_espera)(void);
 
-void disco_init(const char *pak) {
-    if (s_fd >= 0) return;
-    if (!strncmp(pak, "rom:", 4)) pak += 4;
-    s_fd = dfs_open(pak); assertf(s_fd >= 0, "disco64: nao achei %s na ROM", pak);
-    uint32_t c[5]; dfs_read(c, 1, 20, s_fd); assertf(c[0] == 0x44504B31, "disco64: %s nao foi feito pela ferramenta disco", pak);
-    s_na = c[1]; s_nb = c[2]; s_tb = c[3]; int t = s_na * 16 + (s_nb + 1) * 4 + c[4]; uint32_t *m = memalign(16, t);
-    dfs_read(m, 1, t, s_fd); s_a = (DiscoArq *)m; s_of = m + s_na * 4; const char *nomes = (const char *)(s_of + s_nb + 1);
-    for (uint32_t i = 0; i < s_na; i++) s_a[i].nome = nomes + (uintptr_t)s_a[i].nome;
-    s_blk = memalign(16, s_tb); s_cru = memalign(16, s_tb + 16);
+void disco_init(const char *pasta) {
+    if (s_a) return;
+    char b[48]; if (!strncmp(pasta, "rom:", 4)) pasta += 4; snprintf(s_p, sizeof s_p, "%s", pasta); snprintf(b, sizeof b, "%s/disco.tab", s_p);
+    int h = dfs_open(b); assertf(h >= 0, "disco64: nao achei %s na ROM", b);
+    uint32_t c[4]; dfs_read(c, 1, 16, h); assertf(c[0] == 0x44544233, "disco64: %s nao foi feito pela ferramenta disco", b);
+    s_na = c[1]; int t = s_na * 16 + c[2]; char *m = memalign(16, t); dfs_read(m, 1, t, h); dfs_close(h); DiscoArq *a = (DiscoArq *)m;
+    for (uint32_t i = 0; i < s_na; i++) a[i].nome = m + s_na * 16 + (uintptr_t)a[i].nome;
+    s_a = a;
 }
 _Static_assert(sizeof(DiscoArq) == 16, "a tabela do arquivo e usada no lugar");
-/* abre o bloco b (n bytes) em d */
-static void bloco(uint32_t b, uint8_t *d, int n) {
-    uint32_t o = s_of[b] & ~1u, t = (s_of[b + 1] & ~1u) - o; if (disco_espera) disco_espera();
-    dfs_seek(s_fd, o, SEEK_SET);
-    if (s_of[b] & 1) { dfs_read(d, 1, n, s_fd); return; }
-    dfs_read(s_cru, 1, t, s_fd); int r = lz_solta(d, n, s_cru, t); assertf(r == n, "disco64: bloco %lu estragado (%d de %d)", (unsigned long)b, r, n);
+/* abre o arquivo a; false = nao esta na ROM (musica, video, ou apagado da pasta) */
+static bool tem(const DiscoArq *a) {
+    if (a->so_nome) return false;
+    if (a == s_ab) return true;
+    char b[176]; snprintf(b, sizeof b, "%s/%s", s_p, a->nome); int h = dfs_open(b); if (h < 0) return false;
+    if (s_fd >= 0) dfs_close(s_fd);
+    free(s_int); s_int = NULL; s_fd = h; s_ab = a; char g[4] __attribute__((aligned(8))) = { 0 }; dfs_read(g, 1, 4, h);
+    if (!memcmp(g, "DCA", 3)) { char r[184]; int t; snprintf(r, sizeof r, "rom:%s", b); s_int = asset_load(r, &t); s_tint = t; }
+    return true;
 }
 int disco_le(const DiscoArq *a, void *dst, uint32_t pos, uint32_t n) {
-    if (!a || pos >= a->tam) return 0;
+    if (!a || pos >= a->tam || !tem(a)) return 0;
     if (n > a->tam - pos) n = a->tam - pos;
-    uint8_t *d = dst; uint32_t f = n;
-    while (f) {
-        uint32_t b = a->bloco + pos / s_tb, i = pos % s_tb, m = a->tam - pos + i, k; if (m > s_tb) m = s_tb;
-        k = m - i; if (k > f) k = f;
-        if (!i && k == m && !((uintptr_t)d & 7) && s_tem != b) bloco(b, d, m);         /* bloco inteiro: direto no destino */
-        else { if (s_tem != b) { bloco(b, s_blk, m); s_tem = b; } memcpy(d, s_blk + i, k); }
-        d += k; pos += k; f -= k;
+    if (s_int) { uint32_t k = pos >= s_tint ? 0 : s_tint - pos < n ? s_tint - pos : n; memcpy(dst, s_int + pos, k); memset((char *)dst + k, 0, n - k); return n; }
+    dfs_seek(s_fd, pos, SEEK_SET); uint8_t *d = dst; static uint8_t v[2048] __attribute__((aligned(16)));
+    for (uint32_t f = n; f;) {                                   /* aos pedacos, para o som nao esperar uma leitura grande acabar */
+        bool reto = !((uintptr_t)d & 7) && (uintptr_t)d >= 0x80000000u; uint32_t k = reto ? 32768 : sizeof v; if (k > f) k = f;
+        if (disco_espera) disco_espera();
+        dfs_read(reto ? d : v, 1, k, s_fd); if (!reto) memcpy(d, v, k);
+        d += k; f -= k;
     }
     return n;
 }
@@ -54,8 +57,12 @@ const DiscoArq *disco_no_setor(uint32_t l) {
 int disco_setores(uint32_t l, int n, void *dst) {
     uint8_t *d = dst; int ok = 0;
     while (n > 0) {
-        const DiscoArq *a = disco_no_setor(l); int k = 1;
-        if (!a) memset(d, 0, 2048);
+        const DiscoArq *a = disco_no_setor(l); int k = 1; if (a && !tem(a)) a = NULL;
+        if (!a) {                                                   /* o jogo pediu o que nao esta na ROM: vem zerado, e o aviso diz onde (uma vez por lugar) */
+            static uint32_t dito[16]; static int nd; bool ja = false; for (int i = 0; i < 16; i++) ja |= dito[i] && l - dito[i] < 64;
+            if (!ja) { dito[nd++ & 15] = l ? l : 1; const DiscoArq *v = disco_no_setor(l); debugf("disco64: o setor %lu%s%s nao esta na ROM: o jogo recebe zeros\n", (unsigned long)l, v ? ", de " : "", v ? v->nome : ""); }
+            memset(d, 0, 2048);
+        }
         else {
             uint32_t p = (l - a->lba) * 2048; k = (a->tam - p + 2047) / 2048; if (k > n) k = n;
             int g = disco_le(a, d, p, k * 2048); if (g < k * 2048) memset(d + g, 0, k * 2048 - g);
@@ -66,7 +73,7 @@ int disco_setores(uint32_t l, int n, void *dst) {
     return ok;
 }
 void *disco_carrega(const char *nome, int *tam) {
-    const DiscoArq *a = disco_acha(nome); if (!a) { if (tam) *tam = 0; return NULL; }
+    const DiscoArq *a = disco_acha(nome); if (!a || !tem(a)) { if (tam) *tam = 0; return NULL; }
     void *p = memalign(16, (a->tam + 15) & ~15u); if (p) disco_le(a, p, 0, a->tam);
     if (tam) *tam = p ? a->tam : 0;
     return p;

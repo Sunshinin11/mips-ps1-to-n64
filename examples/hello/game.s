@@ -34,6 +34,33 @@ start:	addiu $sp,$sp,-32
 	slti $t0,$s1,3
 	bnez $t0,1b
 	nop
+	lui $t0,%hi(bytes)		# palavra desalinhada: 4 bytes de bytes+1 para solta+3, e de volta
+	addiu $t0,$t0,%lo(bytes)
+	lui $t1,%hi(solta)
+	addiu $t1,$t1,%lo(solta)
+	addu $t2,$zero,$zero
+	lwl $t2,4($t0)
+	lwr $t2,1($t0)
+	swl $t2,6($t1)
+	swr $t2,3($t1)
+	lbu $t3,3($t1)
+	lbu $t4,1($t0)
+	lbu $t5,6($t1)
+	lbu $t6,4($t0)
+	bne $t3,$t4,1f
+	lbu $t3,2($t1)			# os vizinhos nao mudam
+	bne $t5,$t6,1f
+	lbu $t4,7($t1)
+	nop
+	addu $t3,$t3,$t4
+	addiu $t4,$zero,0x99		# 0x55 + 0x44
+	bne $t3,$t4,1f
+	nop
+	addiu $s0,$s0,1			# -> 1
+1:	lui $a0,%hi(bytes)		# laco que comeca dentro de um delay slot, com ponteiro que desalinha: "-1ADD" -> 295
+	jal somab
+	addiu $a0,$a0,%lo(bytes)
+	addu $s0,$s0,$v0
 	lui $t0,0x1F80			# scratchpad
 	sw $s0,0x100($t0)
 	lui $a0,%hi(text)
@@ -46,6 +73,18 @@ start:	addiu $sp,$sp,-32
 	lw $s1,20($sp)
 	jr $ra
 	addiu $sp,$sp,32
+
+somab:	lw $t7,0($a0)
+	addiu $a1,$zero,5
+	addu $v0,$zero,$zero
+	beqz $t7,2f
+1:	lbu $t3,0($a0)
+	addiu $a1,$a1,-1
+	addu $v0,$v0,$t3
+	bnez $a1,1b
+	addiu $a0,$a0,1
+2:	jr $ra
+	nop
 
 sort:	addiu $a1,$a1,-1		# ordenacao por bolha de bytes
 	blez $a1,3f
@@ -190,6 +229,8 @@ halves:	.half 1000,-2000,3000,-4000,5000
 	.globl bytes
 bytes:	.asciiz "TRADUZIDO-PS1"
 	.align 2
+solta:	.word 0x00550000,0x44000000	# solta+2 = 0x55 e solta+7 = 0x44
+	.word 0
 text:	.asciiz "resultado"
 	.align 2
 	.align 2

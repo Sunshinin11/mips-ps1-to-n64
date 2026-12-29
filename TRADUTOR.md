@@ -13,6 +13,7 @@ Serve para jogo **sem decompilação**. Se o seu já está decompilado em C, voc
 O processador do N64 (VR4300) executa as instruções do processador do PS1 (R3000A), com os mesmos registradores. A tradução é de uma instrução para uma, e quase tudo passa igual. O que muda:
 
 - **Bytes e meias-palavras:** o PS1 é little-endian e o N64 é big-endian. A memória do jogo guarda palavras inteiras na ordem do N64, e o endereço de `lb`, `lh`, `sb` e `sh` é trocado. Quando o alinhamento é conhecido, a troca não custa nada; senão, custa 1 ou 2 instruções.
+- **Palavras desalinhadas** (`lwl`, `lwr`, `swl`, `swr`): a mesma troca de endereço dos bytes.
 - **Memória no mesmo lugar:** a RAM do jogo fica em `0x80000000`, como no PS1, e o programa do N64 fica logo acima. Por isso ponteiros e contas de endereço passam sem mudança.
 - **Chamadas entre módulos e por ponteiro:** a primeira palavra de cada função, na RAM do jogo, guarda o endereço do código traduzido.
 
@@ -29,11 +30,11 @@ São números de emulador. O Hercules 64 ainda não está finalizado, e o resto 
 
 ## O que não faz
 
-- **Gráficos, som, disco e controle.** Isso é hardware do PS1; precisa ser escrito para o N64.
+- **Gráficos, som, disco e controle.** Isso é hardware do PS1. Quem responde são os módulos do kit, ligados pela [`ponte/`](ponte): ponha `"ponte"` no JSON.
 - **GTE** (a conta 3D do PS1) só entra com `"gte": true` no JSON; veja [`gte/`](gte). Sem isso, as funções que o usam ficam de fora, e a ferramenta avisa quais são.
-- `lwl`, `lwr`, `swl`, `swr`, `syscall` e COP0: as funções que usam isso também ficam de fora.
+- `syscall` e COP0: as funções que usam isso também ficam de fora.
 - **Código que se modifica** enquanto roda.
-- **Ponteiros de função guardados em dados.** A ferramenta acha funções por `jal` e por endereços montados no código. As que só aparecem em tabelas de dados precisam ser listadas em `functions`.
+- **Ponteiros de função guardados em dados.** A ferramenta acha funções por `jal` e por endereços montados no código. As que só aparecem em tabelas de dados são achadas quando vêm logo depois do fim de outra função; o resto precisa ser listado em `functions`. `"ponteiros": false` desliga essa busca.
 
 Cada função que fica de fora é escrita em C e ligada pelo campo `native`.
 
@@ -116,6 +117,7 @@ It is for games **without a decompilation**. If yours is already decompiled to C
 The N64 CPU (VR4300) executes the PS1 CPU (R3000A) instructions, with the same registers. Translation is one instruction to one, and nearly everything passes unchanged. What changes:
 
 - **Bytes and halfwords:** the PS1 is little-endian and the N64 is big-endian. Game memory stores whole words in N64 order, and the address of `lb`, `lh`, `sb` and `sh` is swapped. When the alignment is known the swap is free; otherwise it costs 1 or 2 instructions.
+- **Unaligned words** (`lwl`, `lwr`, `swl`, `swr`): the same address swap as bytes.
 - **Memory in the same place:** game RAM sits at `0x80000000`, as on the PS1, with the N64 program right above it. Pointers and address arithmetic need no changes.
 - **Calls across modules and through pointers:** the first word of each function, in game RAM, holds the address of the translated code.
 
@@ -134,9 +136,9 @@ These are emulator figures. Hercules 64 is not finished, and the rest of its spe
 
 - **Graphics, sound, disc and controller.** That is PS1 hardware and has to be written for the N64.
 - **GTE** (the PS1 3D math unit) is only translated with `"gte": true` in the JSON; see [`gte/`](gte). Otherwise functions that use it are left out, and the tool lists them.
-- `lwl`, `lwr`, `swl`, `swr`, `syscall` and COP0: functions using these are left out too.
+- `syscall` and COP0: functions using these are left out too.
 - **Self-modifying code.**
-- **Function pointers stored in data.** The tool finds functions through `jal` and through addresses built in code. Those that only appear in data tables must be listed in `functions`.
+- **Function pointers stored in data.** The tool finds functions through `jal` and through addresses built in code. Those that only appear in data tables are found when they come right after the end of another function; the rest must be listed in `functions`. `"ponteiros": false` turns this search off.
 
 Each function left out is written in C and connected through the `native` field.
 
@@ -201,3 +203,15 @@ make N64_INST=/opt/libdragon
 | `examples/hello` | Complete example |
 
 Hercules 64 uses the same `ps1aot.py` with its own adapter. Its 15 images come out identical before and after the tool was split out. The JSON command line is new: it runs the full example and translated 101 functions from the Hercules executable, which assembled without errors. On the Tekken 3 executable it was 1,033, 36 of them thanks to the GTE, also assembled without errors. It has not driven a complete game on its own yet.
+## Projeto a partir do disco (`converte.py`)
+
+Além das chaves acima, o JSON aceita:
+
+| Chave | O que faz |
+|---|---|
+| `"disco": "jogo.cue"` | o disco de onde tudo sai |
+| `"file": "cd:DIR/ARQ.BIN"` | pega a imagem de dentro do disco |
+| `"corte": [inicio, tamanho]` | usa só um pedaço do arquivo, para módulos guardados dentro de outro |
+| `"ponte"` | liga o jogo aos módulos do kit e define o ritmo ([ponte](ponte)) |
+| `"rsp"` | laços de desenho que vão para o RSP ([laco](laco)) |
+

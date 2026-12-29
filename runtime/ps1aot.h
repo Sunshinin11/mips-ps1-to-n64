@@ -9,6 +9,12 @@ extern Ps1Cpu ps1aot_cpu;
 /* Memoria do jogo nos enderecos do PS1: RAM em 0x80000000 (2 MB) e scratchpad em 0x1F800000 (uma pagina no TLB).
  * O programa do N64 precisa estar ligado acima da RAM do jogo (ver examples/hello/Makefile). */
 void ps1aot_init(void);
+/* As interrupcoes do N64 deixam de usar a pilha do jogo (ps1aot_init ja chama; quem usa ram64_init chama depois dela). */
+void ps1aot_pilha_init(void);
+/* O jogo esta num laco que so le memoria, esperando um aviso: o port pode por aqui o que no PS1 vinha por interrupcao. A ponte ja tem a dela. */
+void ps1aot_gira(void);
+/* O jogo leu ou escreveu direto num registrador do PS1 (1F801000 a 1F801FFF). r: os 32 registradores dele; devolve onde continuar. ponte/aparelho64.c atende. */
+uint32_t ps1aot_aparelho(uint32_t *r, uint32_t pc, uint32_t causa);
 /* Copia dados do disco (little-endian) para a RAM do jogo; dst e size multiplos de 4. */
 void ps1aot_load(uint32_t dst, const void *src, uint32_t size);
 /* Liga uma imagem: a primeira palavra de cada funcao passa a guardar o endereco do codigo traduzido. Chamar sempre

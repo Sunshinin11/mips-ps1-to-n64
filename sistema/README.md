@@ -26,13 +26,15 @@ Sem teste ainda: vibração, alavanca como DualShock e leitura dentro de `CdRead
 
 ```bash
 cc -O2 -o disco sistema/disco.c
-./disco jogo.cue filesystem/disco.pak --fora "*.MOV" --pasta arquivos/
+./disco jogo.cue filesystem/d --fora "*.MOV"
 ```
+
+A pasta sai com os arquivos iguais aos do CD, sem compressão. O que você apagar dela o jogo lê como zeros, e o log avisa. Um arquivo comprimido por você com `mkasset` pode entrar no lugar do original: ele é aberto inteiro na memória.
 
 Vídeos e músicas (setores XA e faixas de áudio) ficam de fora sozinhos: precisam virar formato do N64.
 
 ```c
-disco_init("rom:/disco.pak");
+disco_init("rom:/d");
 disco_le(disco_acha("\\DADOS\\FASE1.BIN;1"), destino, 0, tamanho);   // por nome
 disco_setores(lba, quantos, destino);                               // por setor
 
@@ -51,7 +53,7 @@ Quem prefere não mexer no jogo compila `psyq64.c` e troca só `open`, `read`, `
 - Para trocar um save, o novo é gravado e conferido antes de o antigo ser apagado. Só quando não há espaço para os dois é que a troca é feita no lugar.
 - `cartao_formata` apaga tudo, inclusive saves de outros jogos. Pergunte ao jogador antes.
 - Os dados continuam na ordem de bytes do PS1 (little-endian): quem lê números precisa inverter.
-- O `disco.pak` contém dados do jogo: não publique.
+- A pasta `d` contém dados do jogo: não publique.
 
 ---
 
@@ -73,4 +75,8 @@ The three things every PS1 port has to redo, for **already decompiled** games. T
 
 **Not tested yet:** rumble, stick as DualShock, and reading inside `CdReadyCallback`.
 
-**Good to know:** movies and music (XA sectors and audio tracks) are left out automatically and need converting. The Controller Pak has 31 KB free against 120 KB on a PS1 card. A new save is written and verified before the old one is deleted, unless there is no room for both. `cartao_formata` erases everything, including other games' saves. Data stays little-endian. `disco.pak` contains game data: do not publish it.
+**Good to know:** movies and music (XA sectors and audio tracks) are left out automatically and need converting. The Controller Pak has 31 KB free against 120 KB on a PS1 card. A new save is written and verified before the old one is deleted, unless there is no room for both. `cartao_formata` erases everything, including other games' saves. Data stays little-endian. the `d` folder contains game data: do not publish it.
+
+## Abertura da libdragon
+
+Todo projeto do kit abre com o logo do dragão (`logo64.c`). Start pula. `KIT_LOGO = 0` no Makefile tira.
