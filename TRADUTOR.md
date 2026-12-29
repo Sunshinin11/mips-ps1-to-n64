@@ -100,6 +100,18 @@ make N64_INST=/opt/libdragon
 
 O Hercules 64 usa o mesmo `ps1aot.py`, com uma adaptação própria. As 15 imagens dele saem idênticas antes e depois da separação da ferramenta. A linha de comando com JSON é nova: roda o exemplo inteiro e traduziu 101 funções do executável do Hercules, que montaram sem erro. No executável do Tekken 3 foram 1.033, 36 delas graças ao GTE, também montadas sem erro. Ela ainda não moveu um jogo completo sozinha.
 
+## Projeto a partir do disco (`converte.py`)
+
+Além das chaves acima, o JSON aceita:
+
+| Chave | O que faz |
+|---|---|
+| `"disco": "jogo.cue"` | o disco de onde tudo sai |
+| `"file": "cd:DIR/ARQ.BIN"` | pega a imagem de dentro do disco |
+| `"corte": [inicio, tamanho]` | usa só um pedaço do arquivo, para módulos guardados dentro de outro |
+| `"ponte"` | liga o jogo aos módulos do kit e define o ritmo ([ponte](ponte)) |
+| `"rsp"` | laços de desenho que vão para o RSP ([laco](laco)) |
+
 ---
 
 <a id="english"></a>
@@ -203,15 +215,3 @@ make N64_INST=/opt/libdragon
 | `examples/hello` | Complete example |
 
 Hercules 64 uses the same `ps1aot.py` with its own adapter. Its 15 images come out identical before and after the tool was split out. The JSON command line is new: it runs the full example and translated 101 functions from the Hercules executable, which assembled without errors. On the Tekken 3 executable it was 1,033, 36 of them thanks to the GTE, also assembled without errors. It has not driven a complete game on its own yet.
-## Projeto a partir do disco (`converte.py`)
-
-Além das chaves acima, o JSON aceita:
-
-| Chave | O que faz |
-|---|---|
-| `"disco": "jogo.cue"` | o disco de onde tudo sai |
-| `"file": "cd:DIR/ARQ.BIN"` | pega a imagem de dentro do disco |
-| `"corte": [inicio, tamanho]` | usa só um pedaço do arquivo, para módulos guardados dentro de outro |
-| `"ponte"` | liga o jogo aos módulos do kit e define o ritmo ([ponte](ponte)) |
-| `"rsp"` | laços de desenho que vão para o RSP ([laco](laco)) |
-
