@@ -78,7 +78,7 @@ O `.dfs` do port precisa depender de `$(KIT_DADOS)`:
 $(BUILD_DIR)/jogo.dfs: $(KIT_DADOS)
 ```
 
-Compile com `-DPONTE_MEDE` para ver no log quantos quadros o jogo entregou a cada 5 segundos.
+Compile com `-DPONTE_MEDE` para ver no log quantos quadros o jogo entregou a cada 5 segundos e quanto do tempo foi em espera, avisos de tela, lista de desenho e fim do desenho.
 
 ## Ritmo: a velocidade do PS1 mesmo quando o desenho nao acompanha
 

@@ -49,18 +49,25 @@ static inline uint64_t rev8(uint64_t v) {
 static rspq_syncpoint_t s_rsp_sinc; static int s_rsp_r[4]; static bool s_rsp_voa;
 static COLD void rsp_espera(void) { s_rsp_voa = false; rspq_syncpoint_wait(s_rsp_sinc); }
 #define RSP_LIVRE(x0, y0, x1, y1) do { if (__builtin_expect(s_rsp_voa, 0) && (x0) < s_rsp_r[2] && (x1) > s_rsp_r[0] && (y0) < s_rsp_r[3] && (y1) > s_rsp_r[1]) rsp_espera(); } while (0)
+/* 4 pontos de 15 bits do PS1 para os 4 do RDP: o mesmo que col5551 em cada um, e zero continua transparente */
+static inline uint64_t cor4(uint64_t v) {
+    uint64_t um = ((((v & 0x7FFF7FFF7FFF7FFFull) + 0x7FFF7FFF7FFF7FFFull) | v) >> 15) & 0x0001000100010001ull;
+    return (v & 0x001F001F001F001Full) << 11 | (v & 0x03E003E003E003E0ull) << 1 | (v & 0x7C007C007C007C00ull) >> 9 | um;
+}
 static int s_rok[4] = {-1};
+static uint16_t (*s_stp)[64];         /* o bit 15 dos pontos de cada celula passada para F_RDP por tex_16: o RDP nao tem lugar para ele, e aquela memoria pode ser outra textura */
 static void cell_convert(int row, int col, int to) {
     s_texstamp++;
     uint64_t *p = (uint64_t *)&texmem[row][col << CB];
     int from = s_cfmt[row][col];
     if (from == to) return;
-    if (from == F_RDP) { uint16_t *q = (uint16_t *)p; data_cache_hit_writeback_invalidate(q, 32); for (int i = 0; i < 16; i++) { uint16_t c = q[i]; q[i] = c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00); } from = F_RAW; }
+    if (from == F_RDP) { uint16_t *q = (uint16_t *)p; data_cache_hit_writeback_invalidate(q, 32); for (int i = 0; i < 16; i++) { uint16_t c = q[i]; q[i] = c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00) | (s_stp ? s_stp[row][col] << i & 0x8000 : 0); } from = F_RAW; }
+    if (to == F_RDP) { uint32_t b = 0; const uint16_t *q = (const uint16_t *)p; for (int i = 0; i < 16; i++) b = b << 1 | q[i] >> 15; if (from == F_RAW) s_stp[row][col] = b; }
     /* as duas trocas sao involucoes: desfaz a atual, faz a nova */
     for (int i = 0; i < 4; i++) {
         uint64_t v = p[i];
         if (from == F_CI4) v = rev4(v); else if (from == F_CI8) v = rev8(v);
-        if (to == F_CI4) v = rev4(v); else if (to == F_CI8) v = rev8(v);
+        if (to == F_CI4) v = rev4(v); else if (to == F_CI8) v = rev8(v); else if (to == F_RDP) v = cor4(v);
         p[i] = v;
     }
     s_suja = true;
@@ -146,6 +153,17 @@ static inline bool tex_direct(int want, int hx, int n, int y, int h) {
         for (int c = c0; c <= c1; c++) if (__builtin_expect(m & ~s_ready[want - 1][b & 15][c & CM], 0)) return tex_convert(want, c0, c1, y, h);
     }
     for (int b = b0; b <= b1; b++) { uint32_t m = row_mask(b, y, h); for (int c = c0; c <= c1; c++) mark_use(want, b, c, m); }
+    return true;
+}
+
+/* Imagem de 16 bits parada (fundo de menu, tela de carga): passa uma vez para a cor do RDP, no lugar, e dai em diante e lida direto. So em celulas inteiras, para nao mexer em vizinha */
+static COLD bool tex_16(int hx, int n, int y, int h) {
+    if ((hx | n) & 15 || hx + n > 1024 || y + h > 512) return false;
+    int c0 = hx >> CB, c1 = (hx + n - 1) >> CB;
+    for (int b = y >> 5; b <= (y + h - 1) >> 5; b++) for (int c = c0; c <= c1; c++) { uint32_t m = row_mask(b, y, h); if (s_frame - s_bwrite[b][c] <= DYN_FRAMES || in_use(F_CI4, b, c, m) || in_use(F_CI8, b, c, m)) return false; }
+    for (int r = y; r < y + h; r++) for (int c = c0; c <= c1; c++) if (s_cfmt[r][c] != F_RAW && s_cfmt[r][c] != F_RDP) return false;
+    if (!s_stp && !(s_stp = calloc(512, sizeof *s_stp))) return false;
+    RSP_LIVRE(hx, y, hx + n, y + h); for (int r = y; r < y + h; r++) for (int c = c0; c <= c1; c++) if (s_cfmt[r][c] == F_RAW) cell_convert(r, c, F_RDP);
     return true;
 }
 
@@ -313,7 +331,7 @@ static inline uint16_t col5551(uint16_t c) {
 static inline uint16_t word_raw(int y, int x) {
     RSP_LIVRE(x, y, x + 1, y + 1); uint16_t c = texmem[y][x]; int f = s_cfmt[y][x >> CB];
     if (f == F_CI8) return __builtin_bswap16(c);
-    if (f == F_RDP) return c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00);
+    if (f == F_RDP) return c >> 11 | (c >> 1 & 0x3E0) | (c << 9 & 0x7C00) | (s_stp ? s_stp[y][x >> CB] << (x & 15) & 0x8000 : 0);
     if (f == F_CI4) return (uint16_t)((c << 12) | ((c & 0x00F0) << 4) | ((c & 0x0F00) >> 4) | (c >> 12));
     return c;
 }
@@ -408,11 +426,6 @@ static QUENTE void tex_pick(int depth, int w, int h, int *tw, int *th) {
 typedef struct { uint16_t tp; uint8_t u, v; uint16_t w, h; uint32_t frame; uint16_t gen; uint8_t *p; uint32_t ep; } StageEnt;
 static StageEnt s_stage[64];
 
-/* 4 pontos de 15 bits do PS1 para os 4 do RDP: o mesmo que col5551 em cada um, e zero continua transparente */
-static inline uint64_t cor4(uint64_t v) {
-    uint64_t um = ((((v & 0x7FFF7FFF7FFF7FFFull) + 0x7FFF7FFF7FFF7FFFull) | v) >> 15) & 0x0001000100010001ull;
-    return (v & 0x001F001F001F001Full) << 11 | (v & 0x03E003E003E003E0ull) << 1 | (v & 0x7C007C007C007C00ull) >> 9 | um;
-}
 static COLD uint8_t *stage_copy(int depth, int tp, int hx, int n, int y, int h, int rb, int u, int v, int w) {
     uint16_t gen = s_cgen[y & 511][(hx >> 6) & 15] + s_cgen[(y + h - 1) & 511][((hx + n - 1) >> 6) & 15] * 3;
     StageEnt *e = &s_stage[(u + v * 7 + tp * 13) & 63];
@@ -499,7 +512,7 @@ static QUENTE int tex_bind(int tpage, int u, int v, int w, int h, int pal) {
         int n = (w + su + (1 << sh) - 1) >> sh;             /* palavras por linha */
         int want = depth == 0 ? F_CI4 : F_CI8;
         CT(1, 1); W2(OP(C_SYNC_LOAD), 0); W2(OP(C_SYNC_TILE), 0);
-        if (depth == 2 && !s_naotela && tex_tela(hx, y, w, h, line)) ;
+        if (depth == 2 && !s_naotela && (tex_tela(hx, y, w, h, line) || (tex_16(hx, n, y, h) && tex_tela(hx, y, w, h, line)))) ;
         else if (depth < 2 && hx + n <= 1024 && tex_direct(want, hx, n, y, h)) {
             set_image(0, texmem, 1024);
             if (s_ln != line) { s_ln = line; W2(OP(C_SET_TILE) | (2 << 19) | (line << 9), T_LOAD << 24); }
@@ -710,6 +723,7 @@ static void alvo(bool fora) {
 static COLD void marca_rdp(int x0, int y0, int x1, int y1) {
     for (int r = y0; r < y1; r++) {
         data_cache_hit_writeback_invalidate(&texmem[r][x0 & ~15], (((x1 + 15) & ~15) - (x0 & ~15)) << 1);
+        if (s_stp) for (int c = x0 >> CB; c <= (x1 - 1) >> CB; c++) s_stp[r][c] = 0;
         for (int c = x0 >> CB; c <= (x1 - 1) >> CB; c++) if (s_cfmt[r][c] != F_RDP) { s_cfmt[r][c] = F_RDP; uint32_t bit = ~(0x80000000u >> (r & 31)); s_ready[0][r >> 5][c] &= bit; s_ready[1][r >> 5][c] &= bit; s_cgen[r][c >> 2]++; }
     }
 }
@@ -1068,9 +1082,12 @@ static QUENTE bool rapido(const uint32_t *s) {
         if (d8 > 1 || (semi && (tp & 0x60))) return false;
         #define FORTE(v) (((v) & (((v) & 0x7F7F7F) + 0x7F7F7F)) & 0x808080)      /* algum canal acima de 128 */
         if (!raw) { uint32_t m = FORTE(w0); if (g) { uint32_t a = p[2], b = p[5]; m |= FORTE(a) | FORTE(b); if (q) { a = p[8]; m |= FORTE(a); } } if (m) return false; }
-        if (q && (!g || raw)) {                                                   /* retangulo deitado: sai mais barato como retangulo do RDP */
+        if (q && (!g || raw)) {                                                   /* retangulo deitado do tamanho da figura: sai mais barato como retangulo do RDP */
             uint32_t a = p[0], b = p[st], d = p[2 * st], e = p[3 * st];
-            if (!((a ^ d) & 0xFFFF) && !((b ^ e) & 0xFFFF) && !((a ^ b) >> 16) && !((d ^ e) >> 16) && !((t0 ^ t2) & 255) && !((t1 ^ t3) & 255) && !((t0 ^ t1) & 0xFF00) && !((t2 ^ t3) & 0xFF00)) return false;
+            if (!((a ^ d) & 0xFFFF) && !((b ^ e) & 0xFFFF) && !((a ^ b) >> 16) && !((d ^ e) >> 16) && !((t0 ^ t2) & 255) && !((t1 ^ t3) & 255) && !((t0 ^ t1) & 0xFF00) && !((t2 ^ t3) & 0xFF00)) {
+                int dx = (int16_t)b - (int16_t)a, dy = ((int32_t)d >> 16) - ((int32_t)a >> 16), du = (int)(t1 & 255) - (int)(t0 & 255), dv = (int)(t2 >> 8 & 255) - (int)(t0 >> 8 & 255);
+                if (!dx || !dy || ((du == dx || du == -dx) && (dv == dy || dv == -dy))) return false;      /* esticado: as divisoes da peca custam mais que mandar ao RSP */
+            }
         }
         int u0 = t0 & 255, u1 = u0, v0 = t0 >> 8 & 255, v1 = v0;
         #define MM2(t) { int a = (t) & 255, b = (t) >> 8 & 255; if (a < u0) u0 = a; if (a > u1) u1 = a; if (b < v0) v0 = b; if (b > v1) v1 = b; }

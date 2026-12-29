@@ -129,6 +129,17 @@ def direto(txt):
         cab = 'void *d, uint32_t a, int n' if q == 'traz' else 'uint32_t a, const void *d, int n'; arg = 'd, a' if q == 'traz' else 'a, d'
         S.append('static void dt_%s%d(%s) { if (__builtin_expect(a & 3 || (uintptr_t)d & 3, 0)) { pt_%s(%s, "%s", %d, n); return; } %suint8_t *o = d; uint32_t w; (void)w; for (; n > 0; n--, o += %d, a += %d) { %s } }' % (q, i, cab, q, arg, f, tam, '' if q == 'traz' else 'const ', tam, tam, ' '.join(C)))
     return '\n'.join(S), txt
+def contador(d, base, nomes):
+    """a libetc conta as telas numa variavel dela, e ha jogo que a le direto em vez de chamar VSync(-1). A rotina da interrupcao comeca carregando essa variavel: lui r,hi / lw r,lo(r)"""
+    R = set()
+    for t, n in nomes.items():
+        if n in ('trapIntrVSync', 'v_wait') and base <= t < base + len(d) - 32:
+            alto = {}
+            for w in struct.unpack_from('<8I', d, t - base):
+                if w >> 26 == 15: alto[w >> 16 & 31] = (w & 0xFFFF) << 16
+                elif w >> 26 == 0x23 and w >> 21 & 31 in alto: R.add(alto[w >> 21 & 31] + ((w & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF); break
+    return R
+
 def gera(usadas, imgs, cfg):
     """ponte_nat.c. imgs: (nome, residente, tabela [(endereco)], palavras originais)"""
     F, T = tabela(); S = ['/* gerado por translate.py (ponte) */', '#include "ponte64_nat.h"']
@@ -145,4 +156,5 @@ def gera(usadas, imgs, cfg):
     S.append('const uint32_t *const ponte_residentes[] = { %s };' % ', '.join(['ps1aot_%s' % n for n, r, *_ in imgs if r] + ['0']))
     S.append('const char ponte_exe[] = "%s"; const uint32_t ponte_entrada = 0x%08x, ponte_pilha = 0x%08x;' % (cfg.get('exe', ''), cfg.get('entrada', 0), cfg.get('pilha', 0x801FFF00)))
     r = cfg.get('ritmo') or {}; S.append('const int ponte_ritmo = %d, ponte_seguidos = %d;' % (r.get('telas_por_quadro', 2) if r.get('desenho') else 0, r.get('seguidos', 4)))
+    S.append('const uint32_t ponte_contador[] = { %s };' % ', '.join(['0x%08x' % x for x in sorted(cfg.get('contador', []))] + ['0']))
     return '\n'.join(S) + '\n'

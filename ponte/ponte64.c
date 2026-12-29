@@ -140,7 +140,7 @@ void ponte_liga(void) {
         const uint32_t *t = m->tab, *o = m->orig;
         if (ps1_r32(t[0]) == t[1] && ps1_r32(t[(n - 1) * 2]) == t[n * 2 - 1] && ps1_r32(t[n / 2 * 2]) == t[n / 2 * 2 + 1]) continue;       /* ja esta ligado */
         for (int f = 0; f < n; f++) if (ps1_r32(t[f * 2]) == o[f]) { ps1_w32(t[f * 2], t[f * 2 + 1]); k++; }
-        if (k) { ponte_info.modulos++; debugf("ponte: modulo %s: %d de %d funcoes\n", m->nome, k, n); }
+        if (k) { ponte_info.modulos++; debugf("ponte: modulo %s: %d de %d funcoes, em %p\n", m->nome, k, n, m->cod + 16); }
     }
 }
 void ponte_liga_ja(void) { s_chegou = true; ponte_liga(); }
@@ -151,7 +151,7 @@ static uint32_t s_visto, s_ult; static uint32_t s_vcb[8]; static void vi(void) {
 /* Ritmo ("ritmo" no JSON): quando o jogo atrasa, em vez de ficar em camera lenta ele roda a logica do quadro inteira e pula as funcoes que so desenham, a lista
  * e a troca de tela. O relogio do jogo (s_visto) pode ficar um pouco atras do de verdade (s_vb): cada quadro recebe as telas dele, e o que faltou e entregue
  * assim que o jogo se poe a esperar, sem esperar de verdade. */
-extern const int ponte_ritmo, ponte_seguidos; uint32_t ponte_pula = 2, ponte_pulou; static uint32_t s_este; static int s_quota, s_seg; static bool s_espera;
+extern const uint32_t ponte_contador[]; extern const int ponte_ritmo, ponte_seguidos; uint32_t ponte_pula = 2, ponte_pulou; static uint32_t s_este; static int s_quota, s_seg; static bool s_espera;
 #define ATRASO_MAX 14
 #define PULADO() ((ponte_pulou ? ponte_pulou : s_este) & 1)
 static void ritmo_quadro(void) {
@@ -159,23 +159,35 @@ static void ritmo_quadro(void) {
     int atraso = s_vb - s_visto; s_quota = ponte_ritmo; bool p = atraso >= ponte_ritmo && s_seg < ponte_seguidos && !tela64_aberta();
     s_seg = p ? s_seg + 1 : 0; ponte_pula = 2 | p;
 }
+static bool s_pesa;      /* o aviso de tela custa mais de meia tela */
 static uint32_t telas_agora(void) {
     uint32_t n = s_vb - s_visto; if (!ponte_ritmo || !n) return n;
     uint32_t m = s_espera ? 1 : n < (uint32_t)s_quota ? n : (uint32_t)s_quota; if (!s_espera) s_quota -= m;
     return n - m > ATRASO_MAX ? n - ATRASO_MAX : m;
 }
+#ifdef PONTE_MEDE                 /* para onde vai o tempo: esperando a tela, avisos de tela, lista de desenho, espera do desenho; o resto e o jogo */
+static uint32_t s_med[4];
+#define MEDE(i, ...) do { uint32_t t_ = TICKS_READ(); __VA_ARGS__; s_med[i] += TICKS_READ() - t_; } while (0)
+#else
+#define MEDE(i, ...) do { __VA_ARGS__; } while (0)
+#endif
 static void bomba(void) {
-    if (s_bomba) return; s_bomba = true; uint32_t n = telas_agora(); static uint32_t som_vb; if (ponte_ritmo && som_vb != s_vb) { som_vb = s_vb; if (som_passo) som_passo(0); } if (n || s_chegou) { ponte_liga(); s_chegou = false; } esvazia();
+    if (s_bomba) return;
+    /* aviso de tela que desenha (animacao de carga) pode custar mais que uma tela. No PS1 ele perdia a vez e o programa seguia; aqui, enquanto o jogo nao esta so esperando, o programa ganha o mesmo tempo que os avisos gastaram */
+    static uint32_t fim, gasto; if (s_pesa && !s_espera && TICKS_DISTANCE(fim, TICKS_READ()) < (int32_t)gasto) return;
+    uint32_t ini = TICKS_READ();
+    s_bomba = true; uint32_t n = telas_agora(); static uint32_t som_vb; if (ponte_ritmo && som_vb != s_vb) { som_vb = s_vb; if (som_passo) som_passo(0); } if (n || s_chegou) { ponte_liga(); s_chegou = false; } esvazia();
     if (n) {
 #ifdef PONTE_MEDE                                                                 /* make com -DPONTE_MEDE: quadros que o jogo entregou, no log, a cada 5 segundos */
-        static uint32_t mv, mq, md; if (s_vb - mv >= 300) { debugf("ponte: %lu quadros (%lu desenhados) em %lu telas\n", ponte_info.quadros - mq, ponte_info.desenhados - md, s_vb - mv); md = ponte_info.desenhados; mv = s_vb; mq = ponte_info.quadros; }
+        static uint32_t mv, mq, md; if (s_vb - mv >= 300) { debugf("ponte: %lu quadros (%lu desenhados) em %lu telas\n", ponte_info.quadros - mq, ponte_info.desenhados - md, s_vb - mv); debugf("ponte: de cada 100 de tempo, espera %lu, avisos %lu, lista %lu, fim do desenho %lu\n", s_med[0] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[1] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[2] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[3] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000))); memset(s_med, 0, sizeof s_med); md = ponte_info.desenhados; mv = s_vb; mq = ponte_info.quadros; }
 #endif
         s_visto += n; if (n > 8) n = 8; controles(); if (som_passo && !ponte_ritmo) som_passo(0); if (SsSeqCalledTbyT && seq_passo) SsSeqCalledTbyT();
-        for (; n; n--) { ponte_info.telas++; if (ponte_quadro) ponte_quadro(); DeliverEvent(0xF0000001, 2); for (int k = 0; k < 8; k++) if (s_vcb[k]) ponte_chama(s_vcb[k], 0, 0, 0, 0); int q = C.setores ? C.setores : 3; ds64_passo(q); cd64_passo(q); }
+        for (; n; n--) { ponte_info.telas++; for (const uint32_t *q = ponte_contador; *q; q++) ps1_w32(*q, s_visto - n + 1);      /* a conta de telas da libetc */
+            if (ponte_quadro) ponte_quadro(); DeliverEvent(0xF0000001, 2); if (!s_pesa || n == 1) { uint32_t t0 = TICKS_READ(); MEDE(1, for (int k = 0; k < 8; k++) if (s_vcb[k]) ponte_chama(s_vcb[k], 0, 0, 0, 0)); s_pesa = TICKS_DISTANCE(t0, TICKS_READ()) > TICKS_PER_SECOND / 120; } int q = C.setores ? C.setores : 3; ds64_passo(q); cd64_passo(q); }
     } else if (som_enche) som_enche();
-    bios64_passo(); esvazia(); s_bomba = false;
+    bios64_passo(); esvazia(); s_bomba = false; fim = TICKS_READ(); gasto = TICKS_DISTANCE(ini, fim);
 }
-void ps1aot_gira(void) { if (s_fundo) return; s_espera = true; bomba(); s_espera = false; }      /* ps1aot.py: o jogo esta num laco que so le memoria, esperando um aviso mudar alguma coisa */
+void ps1aot_gira(void) { if (s_fundo) return; s_espera = true; MEDE(0, bomba()); s_espera = false; }      /* ps1aot.py: o jogo esta num laco que so le memoria, esperando um aviso mudar alguma coisa */
 void pt_entra(Ps1Cpu *c, uint32_t *a, int n) { s_fundo++; for (int i = 0; i < n; i++) a[i] = i < 4 ? c->gpr[4 + i] : ps1_r32(c->gpr[29] + i * 4); }
 void pt_sai(Ps1Cpu *c, uint32_t r, bool tem) { s_fundo--; if (!s_fundo) { uint32_t v = c->gpr[2]; bomba(); c->gpr[2] = v; } if (tem) c->gpr[2] = r; }
 #define A(n) uint32_t a[n]; pt_entra(c, a, n)
@@ -192,7 +204,7 @@ static void ambiente(uint32_t e) {
 static int beira(int v, int m) { return v < 0 ? 0 : v > m ? m : v; }
 static uint32_t ponta(int op, int x, int y) { return (uint32_t)op << 24 | beira((int16_t)y, 511) << 10 | beira((int16_t)x, 1023); }
 static void area(uint32_t p, const Ret *r) { ps1_w32(p + 4, ponta(0xE3, r->x, r->y)); ps1_w32(p + 8, ponta(0xE4, r->x + r->w - 1, r->y + r->h - 1)); }
-static void lista(uint32_t p) { tela64_lista((const uint32_t *)p); poe(s_dcb, 0, 0, 0, NULL); }
+static void lista(uint32_t p) { MEDE(2, tela64_lista((const uint32_t *)p)); poe(s_dcb, 0, 0, 0, NULL); }
 N(SetDrawArea) { A(2); Ret r = ret(a[1]); ps1_w8(a[0] + 3, 2); area(a[0], &r); NADA; }
 N(SetDrawEnv) {
     A(2); uint32_t p = a[0], e = a[1]; Ret r = ret(e), t = ret(e + 12); int n = 6; area(p, &r); int ox = (int16_t)ps1_r16(e + 8), oy = (int16_t)ps1_r16(e + 10);
@@ -203,7 +215,7 @@ N(SetDrawEnv) {
 }
 N(ResetGraph) { A(1); s_fn = 0; if ((a[0] & 7) != 1) s_dcb = 0; SAI(0); } N(SetGraphDebug) { A(1); int v = s_dbg; s_dbg = a[0]; SAI(v); } N(GetGraphDebug) { A(1); SAI(s_dbg); } N(GetGraphType) { A(1); SAI(0); }
 N(SetGraphReverse) { A(1); int v = s_rev; s_rev = a[0]; SAI(v); } N(SetGraphQueue) { A(1); int v = s_fil; s_fil = a[0]; SAI(v); } N(SetDispMask) { A(1); tela64_apaga(!a[0]); NADA; }
-N(DrawSync) { A(1); if (!a[0]) tela64_espera(); SAI(0); } N(DrawSyncCallback) { A(1); uint32_t v = s_dcb; s_dcb = a[0]; SAI(v); }
+N(DrawSync) { A(1); if (!a[0]) MEDE(3, tela64_espera()); SAI(0); } N(DrawSyncCallback) { A(1); uint32_t v = s_dcb; s_dcb = a[0]; SAI(v); }
 N(ClearImage) { A(4); Ret r = ret(a[0]); tela64_pinta(&r, a[1], a[2], a[3]); SAI(0); } N(ClearImage2) { pt_ClearImage(c); }
 N(LoadImage) { A(2); Ret r = ret(a[0]); if (PULADO() && r.w >= 256 && r.h >= 200 && tela64_e_tela(&r)) { SAI(0); return; } tela64_carrega_solta(&r, (void *)a[1], TM_PALAVRA); poe(s_dcb, 0, 0, 0, NULL); SAI(0); } N(LoadImage2) { pt_LoadImage(c); }
 N(StoreImage) { A(2); Ret r = ret(a[0]); tela64_guarda(&r, (void *)a[1], TM_PALAVRA); SAI(0); } N(StoreImage2) { pt_StoreImage(c); }
@@ -217,7 +229,7 @@ N(GetODE) { A(1); SAI(s_vb & 1); } N(IsIdleGPU) { A(1); SAI(0); } N(BreakDraw) {
 /* ---------------------------------------------------------------- quadro */
 N(VSync) {
     A(1); int m = a[0]; if (m < 0) { SAI(ponte_ritmo ? s_visto : s_vb); return; } if (m == 1) { SAI(TICKS_DISTANCE(s_pos, TICKS_READ()) / (TICKS_PER_SECOND / 15734)); return; }
-    tela64_vsync(); volatile uint32_t *rel = ponte_ritmo ? (volatile uint32_t *)&s_visto : &s_vb; uint32_t alvo = m ? s_ult + m : *rel + 1, h; s_fundo--; s_espera = true; do { bomba(); if (som_enche) som_enche(); } while ((int32_t)(*rel - alvo) < 0); s_espera = false; s_fundo++; h = TICKS_DISTANCE(s_pos, TICKS_READ()) / (TICKS_PER_SECOND / 15734); s_pos = TICKS_READ(); s_ult = *rel; SAI(h);
+    tela64_vsync(); volatile uint32_t *rel = ponte_ritmo ? (volatile uint32_t *)&s_visto : &s_vb; uint32_t alvo = m ? s_ult + m : *rel + 1, h; s_fundo--; s_espera = true; MEDE(0, do { bomba(); if (som_enche) som_enche(); } while ((int32_t)(*rel - alvo) < 0)); s_espera = false; s_fundo++; h = TICKS_DISTANCE(s_pos, TICKS_READ()) / (TICKS_PER_SECOND / 15734); s_pos = TICKS_READ(); s_ult = *rel; SAI(h);
 }
 N(VSyncCallbacks) { A(2); uint32_t v = 0; if (a[0] < 8) { v = s_vcb[a[0]]; s_vcb[a[0]] = a[1]; } SAI(v); } N(VSyncCallback) { A(1); uint32_t v = s_vcb[4]; s_vcb[4] = a[0]; SAI(v); }
 extern int DecDCTinCallback(void (*f)(void)), DecDCToutCallback(void (*f)(void)) FRACA; static uint32_t s_dma[7];

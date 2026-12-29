@@ -84,6 +84,9 @@ def passada(extra, novas):
     cfg = Path(sys.argv[1]); out = Path(sys.argv[2]); out.mkdir(parents=True, exist_ok=True)
     j = json.loads(cfg.read_text()); native = {num(k): v for k, v in j.get('native', {}).items()}; full = set(j.get('full_state', []))
     imgs = {i['name']: (i,) + load(cfg, i) for i in j['images']}
+    for n, (i, d, b, g, e) in imgs.items():                       # o arquivo e arredondado para setores: a sobra de zeros no fim pode cair em cima do lugar de outro modulo
+        for o, x, c, *_ in imgs.values():
+            if o is not i and b < c < b + len(d) and b + len(d) - c < 2048 and not any(d[c - b:]) and 'limit' not in i: i['limit'] = c
     pt = j.get('ponte'); usadas = set(); fichas = []; F = {}; so_dela = {n: {} for n in imgs}; nomes = {n: {} for n in imgs}
     if pt is not None:
         pt = pt if isinstance(pt, dict) else {}; F, _ = ponte.tabela(); S = {}
@@ -185,7 +188,7 @@ def passada(extra, novas):
     (out / 'imagens.txt').write_text(''.join(n + '\n' for n in imgs))
     if pt is not None: (out / 'modulos.txt').write_text(''.join(f[0] + '\n' for f in fichas if not f[1] and f[2]))
     if pt is not None:
-        (out / 'ponte_nat.c').write_text(ponte.gera(usadas, fichas, {k: num(v) if k in ('entrada', 'pilha') else v for k, v in pt.items()}))
+        (out / 'ponte_nat.c').write_text(ponte.gera(usadas, fichas, {'contador': {x for n, (i, d, b, *_) in imgs.items() if i.get('resident') for x in ponte.contador(d, b, nomes[n])}, **{k: num(v) if k in ('entrada', 'pilha') else v for k, v in pt.items()}}))
         if pt.get('ritmo'): print('ritmo: %d de %d funcoes de desenho achadas' % (len(achou), len(pt['ritmo'].get('desenho', []))))
         print('ponte: %d funcoes das bibliotecas ligadas aos modulos do kit' % len(usadas))
     if gte['gte']:

@@ -43,9 +43,12 @@ long _card_load(long c) { return _card_info(c); }
 long _card_clear(long c) { int r = cartao_estado(c >> 4 & 1); avisa(HWCARD, r == CARTAO_SEM_FORMATO ? 0 : r); return 1; }
 long _card_auto(long v) { return 1; }
 long _card_format(long c) { int r = cartao_formata(c >> 4 & 1); avisa(SWCARD, r); return r >= 0; }
-/* o cartao do PS1 em blocos de 128 bytes nao existe no Controller Pak. O bloco 63 e o teste de escrita da BIOS; o resto responde defeito, para o jogo usar os arquivos */
+/* o cartao do PS1 em blocos de 128 bytes nao existe no Controller Pak. O bloco 0 diz se ha formato, o 63 e o teste de escrita da BIOS; o resto responde defeito, para o jogo usar os arquivos */
 long _card_write(long c, long b, unsigned char *d) { int r = cartao_estado(c >> 4 & 1); avisa(HWCARD, b == 63 && r != CARTAO_SEM ? 0 : r == CARTAO_SEM ? r : CARTAO_DEFEITO); return 1; }
-long _card_read(long c, long b, unsigned char *d) { int r = cartao_estado(c >> 4 & 1); avisa(HWCARD, r == CARTAO_SEM ? r : CARTAO_DEFEITO); return 1; }
+long _card_read(long c, long b, unsigned char *d) {
+    int r = cartao_estado(c >> 4 & 1); if (b || r == CARTAO_SEM) { avisa(HWCARD, r == CARTAO_SEM ? r : CARTAO_DEFEITO); return 1; }
+    memset(d, 0, 128); if (r >= 0) { d[0] = 'M'; d[1] = 'C'; d[127] = 'M' ^ 'C'; } avisa(HWCARD, 0); return 1;      /* bloco 0: ha jogo que o le para saber se o cartao esta formatado */
+}
 /* EXE do PS1: le o cabecalho e os dados, mas o codigo dele nao roda */
 __attribute__((weak)) int CdReadFile(char *n, uint32_t *d, int nb) { return 0; }
 long LoadTest(char *n, struct EXEC *e) { static uint32_t b[512]; if (!CdReadFile(n, b, 2048)) return 0; const uint8_t *p = (const uint8_t *)b; if (memcmp(p, "PS-X EXE", 8)) return 0; unsigned long *o = (unsigned long *)e; for (int i = 0; i < 10; i++) { const uint8_t *q = p + 16 + i * 4; o[i] = q[0] | q[1] << 8 | q[2] << 16 | (uint32_t)q[3] << 24; } return 1; }

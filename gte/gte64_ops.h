@@ -57,13 +57,29 @@ G64 int g64_div(uint32_t h, uint32_t z, uint32_t *f, int F) {
     d = (0x2000080 - d * u) >> 8; d = (0x80 + d * u) >> 8;
     uint32_t q = (uint32_t)((g64_vezes((int)(h << k), (int)d) + 0x8000) >> 16); return q > 0x1FFFF ? 0x1FFFF : (int)q;
 }
+/* a ultima divisao: ladrilhos, personagens e tudo que e plano tem muitos pontos seguidos na mesma profundidade */
+#if defined(N64)
+static uint32_t g64_hz, g64_q;                      /* H e Z juntos; 0 = nada guardado (Z 0 sempre estoura, e nao passa por aqui) */
+G64 int g64_divide(uint32_t h, uint32_t z, uint32_t *f, int F) {
+    uint32_t k = h << 16 | z; if (__builtin_expect(k == g64_hz && z, 1)) return (int)g64_q;
+    uint32_t t = 0; int q = g64_div(h, z, &t, 1); if (F) *f |= t; if (!t) { g64_hz = k; g64_q = q; } return q;
+}
+#else
+#define g64_divide g64_div
+#endif
 G64 void g64_ponto(int v, int k, int s, int lm, int fim, uint32_t *pf, int F) {
     uint32_t f = *pf; int x = G64_VX(v), y = G64_VY(v), z = G64_VZ(v);
-    int64_t a = g64_soma(1, G64_C[5], G64_M(0, 0) * x, G64_M(0, 1) * y, G64_M(0, 2) * z, s, &f, F), b = g64_soma(2, G64_C[6], G64_M(0, 3) * x, G64_M(0, 4) * y, G64_M(0, 5) * z, s, &f, F),
-        c = g64_soma(3, G64_C[7], G64_M(0, 6) * x, G64_M(0, 7) * y, G64_M(0, 8) * z, s, &f, F);
+    int64_t a, b, c;
+#if defined(N64)
+    if (!(G64_C[1] | G64_C[3] | G64_H(G64_C[0]) | G64_H(G64_C[2]))) {                       /* matriz sem rotacao: seis dos nove produtos sao zero */
+        a = g64_soma(1, G64_C[5], G64_M(0, 0) * x, 0, 0, s, &f, F); b = g64_soma(2, G64_C[6], G64_M(0, 4) * y, 0, 0, s, &f, F); c = g64_soma(3, G64_C[7], G64_M(0, 8) * z, 0, 0, s, &f, F);
+    } else
+#endif
+    { a = g64_soma(1, G64_C[5], G64_M(0, 0) * x, G64_M(0, 1) * y, G64_M(0, 2) * z, s, &f, F); b = g64_soma(2, G64_C[6], G64_M(0, 3) * x, G64_M(0, 4) * y, G64_M(0, 5) * z, s, &f, F);
+        c = g64_soma(3, G64_C[7], G64_M(0, 6) * x, G64_M(0, 7) * y, G64_M(0, 8) * z, s, &f, F); }
     int i1 = G64_B((int)a, 1, lm), i2 = G64_B((int)b, 2, lm), w = (int)(s ? c : c >> 12);
     if (F && (w > 32767 || w < -32768)) f |= 1u << 22;                                      /* aqui o aviso de IR3 olha sempre o valor reduzido */
-    w = g64_lim(w, 0, 65535, 1u << 18, &f, F); G64_D[17 + k] = w; int q = g64_div((uint16_t)G64_C[26], w, &f, F);
+    w = g64_lim(w, 0, 65535, 1u << 18, &f, F); G64_D[17 + k] = w; int q = g64_divide((uint16_t)G64_C[26], w, &f, F);
     int sx = g64_lim((int)(g64_mac0((int64_t)(int)G64_C[24] + g64_vezes(i1, q), &f, F) >> 16), -1024, 1023, 1u << 14, &f, F);
     int sy = g64_lim((int)(g64_mac0((int64_t)(int)G64_C[25] + g64_vezes(i2, q), &f, F) >> 16), -1024, 1023, 1u << 13, &f, F);
     G64_D[12 + k] = G64_XY(sx, sy);

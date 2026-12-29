@@ -115,7 +115,8 @@ $(BUILD_DIR)/kit/rsp_mdec64.S: $(BUILD_DIR)/kit/%.S: $(KIT)/dados/%.S
 	@mkdir -p $(dir $@); cp $< $@
 $(BUILD_DIR)/$(BUILD_DIR)/kit/rsp_mdec64.o: $(BUILD_DIR)/kit/rsp_mdec64.S
 # ordem das funcoes na memoria achada por ordem/ordem.py: menos brigas pelo cache de codigo
-KIT_ORDEM ?= $(wildcard ordem.ld)
+# sem ordem.ld no projeto vale a padrao, que so arruma as funcoes do conversor
+KIT_ORDEM ?= $(or $(wildcard ordem.ld),$(wildcard $(KIT)/ordem/padrao.ld))
 ifneq ($(KIT_ORDEM),)
 N64_LDFLAGS += --section-ordering-file=$(KIT_ORDEM)
 $(KIT_OBJ): | $(KIT_ORDEM)

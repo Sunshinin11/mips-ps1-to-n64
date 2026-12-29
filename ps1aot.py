@@ -241,6 +241,10 @@ class Aot:
                     elif k >> 26 == 15 and b in regs:
                         t = ((k & 0xFFFF) << 16) + lo[b] & 0xFFFFFFFF; o = []
                         while s.inimg(t) and s.inimg(s.w(t)) and s.w(t) & 3 == 0: o.append(s.w(t)); t += 4
+                        for q in range(y - 4, y - 64, -4):          # quantas entradas: o sltiu do indice, com o desvio dele logo depois. Sem isso a leitura entra na tabela ou nos dados seguintes
+                            if s.inimg(q) and s.w(q) >> 26 == 11 and any(s.w(q + 4 * e) >> 26 in (4, 5) and s.w(q + 4 * e) >> 21 & 31 == s.w(q) >> 16 & 31 for e in (1, 2)):
+                                if 0 < s.w(q) & 0xFFFF < len(o): o = o[:s.w(q) & 0xFFFF]
+                                break
                         if o: return o
                         regs.discard(b)
                     elif b in regs and k >> 26 == 0x23: regs.discard(b)
