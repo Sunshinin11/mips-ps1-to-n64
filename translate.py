@@ -106,6 +106,7 @@ def passada(extra, novas):
             nt.update({t: v for (o, t), v in extra.items() if o == nome}); nt.update({t: v for t, v in native.items() if b <= t < b + len(d)})
     geral = native
     resident = max([b + len(d) for i, d, b, g, e in imgs.values() if i.get('resident')], default=0)
+    Aot.modulos = pt is not None and any(not i.get('resident') for i, *_ in imgs.values())
     achou = set(); bad = 0; todos = []; gte = {'gte': bool(j.get('gte')), 'gte_flag': bool(j.get('gte_flag'))}; ops = set()
     for name, (i, data, base, gp, entry) in imgs.items():
         if 'limit' in i: data = data[:num(i['limit']) - base]
@@ -122,19 +123,22 @@ def passada(extra, novas):
             for o, d, *_ in imgs.values(): aponta.update(t for t in struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]) if t & 3 == 0 and a.inimg(t) and a.w(t))
             seeds |= {t for t in aponta if a.comeca(t)}
         seeds = {t for t in seeds if a.inimg(t) and t & 3 == 0}; asked = set(entry) | {num(f) for f in i.get('functions', [])}
+        reprova = set()
         while True:
             new = discover(a, funcs, cover - keep, keep, seeds, asked)
             for t in new: cover.update(range(t, t + funcs[t], 4))
             if not new and j.get('vaos', True): new = vaos(a, funcs, cover, keep)
             if not new:                                            # apontada por uma tabela e encostada no codigo conhecido: a primeira funcao depois dos dados
-                for t in sorted(aponta - cover, reverse=True):
-                    f2, c2 = {}, set(cover); discover(a, f2, c2, keep, {t}, {t}, False); q = t + f2.get(t, 0)
+                for t in sorted(aponta - cover - reprova, reverse=True):
+                    f2, c2 = {}, set(); discover(a, f2, cover, keep, {t}, {t}, False, c2); q = t + f2.get(t, 0)
+                    if t not in f2: reprova.add(t)                 # nao se le como codigo: nao precisa tentar de novo
                     while q > t and q not in cover and a.inimg(q) and a.w(q) == 0: q += 4
                     if q > t and q in cover and any(a.w(x) == 0x03E00008 for x in range(t, t + f2[t], 4)): funcs.update(f2); cover.update(c2); new.append(t)
             if not new: break
             seeds = set()
         # funcao que ficou dentro do pedaco de outra: chamada por jal, ou abre pilha logo depois de um fim. Precisa de entrada propria para valer por ponteiro
         dentro = {t for x in cover if a.inimg(x) and a.w(x) >> 26 == 3 for t in [a.target(x, a.w(x))]} | {x for x in cover if a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000 and (x == a.b + 4 or a.inimg(x - 8) and a.w(x - 8) == 0x03E00008)} | {x for x in aponta & cover if a.inimg(x - 8) and a.w(x - 8) == 0x03E00008}
+        dentro |= {t for t in a.citadas(cover) & cover if a.abre_pilha(t)}      # engolida por uma funcao que nunca volta, e citada so por endereco (rotina de tela, por exemplo)
         abre = {x for x in aponta & cover if a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000}; dentro |= abre
         chamadas = {a.target(x, a.w(x)) for x in cover if a.inimg(x) and a.w(x) >> 26 == 3} | asked | aponta
         for t in [t for t in funcs if t not in keep and t not in chamadas and a.w(t) >> 16 != 0x27BD]:      # dado que por acaso se le como codigo, colado no comeco de verdade: nao pode ganhar entrada

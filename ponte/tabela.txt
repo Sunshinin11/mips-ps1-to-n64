@@ -724,6 +724,8 @@ A GetODE !
 A IsIdleGPU !
 A BreakDraw !
 A ContinueDraw !
+A SetDrawEnv !
+A SetDrawArea !
 A DesablePAD DisablePAD v
 A DesableTAP DisableTAP v
 A DesableGUN PadRemoveGun v

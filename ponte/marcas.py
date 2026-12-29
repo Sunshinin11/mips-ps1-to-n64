@@ -30,11 +30,12 @@ def reconhece(d, base):
             for lv in r[5]: P[lv >> 5][lv & 31] += r[1]
     ver = {l: max(c, key=lambda v: (c[v], v)) for l, c in P.items()}; bom = lambda r: any(ver.get(q >> 5) == q & 31 for q in r[5])
     # objeto grande se prova sozinho; pequeno (ha codigo de jogo igual por acaso) so vale encostado num que ja valeu, da mesma biblioteca
-    H.sort(key=lambda x: (not bom(x[1]), -x[1][6], -x[1][1])); dono = {}; N = {}; pontas = collections.defaultdict(set)
+    H.sort(key=lambda x: (not bom(x[1]), -x[1][6], -x[1][1])); dono = {}; N = {}; pontas = collections.defaultdict(set); aceitos = []
     def aceita(k, r):
         if any(x in dono for x in range(k, k + r[1])): return False
         for x in range(k, k + r[1]): dono[x] = 1
         for a, n in r[4]: N.setdefault(base + (k + a) * 4, n)
+        aceitos.append((k, r))
         for q in r[5]: pontas[k].add(q >> 5); pontas[k + r[1]].add(q >> 5)
         return True
     fixas = lambda r: sum(m == 0 for m in r[2])
@@ -47,4 +48,24 @@ def reconhece(d, base):
             L = {q >> 5 for q in r[5]}; e = k + r[1]
             perto = L & pontas[k] or L & pontas[e] or W[k - 1:k] == (0,) and L & pontas[k - 1]
             if perto and bom(r) and aceita(k, r): mudou = True
+    desempata(H, aceitos, ver, N, base)
     return N, {J['libs'][l]: J['versoes'][v] for l, v in ver.items() if any(True for k, r in H if bom(r))}
+
+def desempata(H, aceitos, ver, N, base):
+    """Objetos pequenos podem ser iguais palavra por palavra (CdFlush, CdSync e CdReady so mudam no endereco que chamam). O ligador da Sony poe os objetos
+    na ordem da biblioteca: entre vizinhos que ja tem nome, so um dos nomes possiveis deixa a fila crescente."""
+    V = collections.defaultdict(list)
+    for k, r in H: V[k, r[1]].append(r)
+    for l, v in ver.items():
+        q = l * 32 + v; fila = []
+        for k, r in sorted(aceitos, key=lambda x: x[0]):
+            if r[6] and q in r[5]: fila.append((k, sorted(((c[7][c[5].index(q)], c) for c in V[k, r[1]] if c[6] and q in c[5]), key=lambda x: x[0])))
+        if not any(len(c) > 1 for _, c in fila): continue
+        custo = [(0, None)] * len(fila[0][1]); passos = [custo]              # o caminho mais curto: andar para tras na biblioteca custa caro
+        for (_, A), (_, B) in zip(fila, fila[1:]):
+            custo = [min((passos[-1][i][0] + (b[0] - a[0] if b[0] > a[0] else 1000), i) for i, a in enumerate(A)) for b in B]; passos.append(custo)
+        i = min(range(len(custo)), key=lambda x: custo[x][0])
+        for (k, C), p in zip(reversed(fila), reversed(passos)):
+            if len(C) > 1:
+                for a, n in C[i][1][4]: N[base + (k + a) * 4] = n
+            i = p[i][1]

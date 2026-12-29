@@ -23,20 +23,49 @@ class Aot:
     saem pela tabela, nunca sao erro); rt: prefixo das rotinas de apoio em assembly."""
     def __init__(s, name, data, base, gp=None, setsp=None, resident=0, rt='ps1aot', gte=False, gte_flag=False):
         s.n, s.d, s.b, s.gp, s.setsp, s.resident, s.rt = name, data, base, gp, setsp, resident, rt
-        s.copia = None; s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
+        s.lidas = {}; s.copia = None; s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
         s.gte, s.gte_flag, s.gteops = gte, gte_flag, set()
         if gte: s.rw = s.rw_gte
-    table_prefix = 'ps1aot'; pede_lacos = None; lacos = {}
+    table_prefix = 'ps1aot'; pede_lacos = None; lacos = {}; usa_zero = False; modulos = False
     light = staticmethod(lambda sym: True)       # True: a funcao C so precisa de a0-a3, pilha e v0/v1
-    def w(s, a): return struct.unpack_from('<I', s.d, a - s.b)[0]
+    def w(s, a):
+        if len(s.d) != s.nd: s.nd = len(s.d); s.W = struct.unpack('<%dI' % (s.nd // 4), s.d[:s.nd & ~3])
+        return s.W[a - s.b >> 2] if not a & 3 else struct.unpack_from('<I', s.d, a - s.b)[0]
+    nd = -1
+    def instrucao(s, i):
+        """a palavra i se le como instrucao do PS1? A resposta fica guardada: os dados repetem muito"""
+        r = s.lidas.get(i)
+        if r is None: r = s.lidas[i] = not (s.rw(i) is None or (i >> 26 == 0 and i & 63 in (1, 5, 10, 11, 14, 15) + tuple(range(20, 24)) + tuple(range(28, 32)) + tuple(range(44, 64))))
+        return r
     def inimg(s, a): return s.b <= a <= s.b + len(s.d) - 4
 
     # efeito de uma instrucao: (le, escreve)
     nomes = ()
+    def abre_pilha(s, t):
+        """em t comeca uma funcao que abre pilha? O compilador as vezes poe instrucoes antes: vale, se nenhum desvio vem no meio"""
+        for x in range(t, t + 32, 4):
+            if not s.inimg(x) or s.w(x) == 0 or s.rw(s.w(x)) is None or s.is_branch(s.w(x)): return False
+            if s.w(x) >> 16 == 0x27BD and s.w(x) & 0x8000: return True
+        return False
+    def citadas(s, cover):
+        """enderecos desta imagem que o codigo monta com lui + addiu"""
+        r = set()
+        for x in cover:
+            i = s.w(x)
+            if i >> 26 != 15: continue
+            for y in range(x + 4, x + 44, 4):
+                if y not in cover: break
+                j = s.w(y)
+                if j >> 26 == 9 and j >> 21 & 31 == i >> 16 & 31:
+                    t = ((i & 0xFFFF) << 16) + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF
+                    if t & 3 == 0 and s.inimg(t): r.add(t)
+                    break
+        return r
     def comeca(s, t):
         """uma funcao pode comecar em t? Antes dela o codigo acaba (jr $ra, ou um salto sem volta: funcao que nunca retorna), ou ela abre pilha, ou alguem deu nome a ela"""
         if t & 3: return False
         if t in s.nomes or s.w(t) >> 16 == 0x27BD and s.w(t) & 0x8000: return True
+        if s.abre_pilha(t): return True
         for k in range(5):                                      # pode haver nops de alinhamento
             if not s.inimg(t - 8 - k * 4): return t <= s.b + 4      # a primeira do modulo, ou logo depois de uma palavra de cabecalho
             i = s.w(t - 8 - k * 4)
@@ -542,7 +571,7 @@ class Aot:
         s.stat['saltos'] += 1
         if op == 0:
             if fn == 8 and rs == 31: o += ['jr $31', slot]; return
-            o += ['lw $1,0($%d)' % rs, 'jalr $31,$1' if fn == 9 else 'jr $1', slot]
+            o += s.ligado(['lw $1,0($%d)' % rs]) + ['jalr $31,$1' if fn == 9 else 'jr $1', slot]
             if fn == 9 and (i >> 11 & 31) != 31: raise SystemExit('jalr sem $ra em %08x' % x)
             return
         if op == 3 or op == 2:
@@ -554,7 +583,7 @@ class Aot:
                 return
             if s.b <= t < s.b + len(s.d):          # mesma imagem, funcao em C
                 s.need.add(t); o += ['%s T_%08X' % ('jal' if op == 3 else 'j', t), slot]; return
-            o += ['lui $1,0x%x' % s.hilo(t)[0], 'lw $1,%d($1)' % s.hilo(t)[1], 'jalr $31,$1' if op == 3 else 'jr $1', slot]
+            o += s.ligado(['lui $1,0x%x' % s.hilo(t)[0], 'lw $1,%d($1)' % s.hilo(t)[1]]) + ['jalr $31,$1' if op == 3 else 'jr $1', slot]
             return
         nm = {4: 'beq $%d,$%d' % (rs, rt), 5: 'bne $%d,$%d' % (rs, rt), 6: 'blez $%d' % rs, 7: 'bgtz $%d' % rs}.get(op)
         if op == 1: nm = {0: 'bltz', 1: 'bgez', 16: 'bltzal', 17: 'bgezal'}[rt] + ' $%d' % rs
@@ -565,6 +594,11 @@ class Aot:
         elif op != 1 and s.espera(x, t) or op == 1 and not rt & 16 and s.espera(x, t):
             o += ['%s,G_%08X' % (nm, x), slot]; s.gira(x, t)
         else: o += ['%s,L_%08X' % (nm, t), slot]
+    def ligado(s, le):
+        """le: instrucoes que poem em $1 a palavra guardada no comeco da funcao. Com o modulo ligado ela e o endereco do codigo do N64 (0x80200000 a 0x807FFFFF). O jogo pode
+        ter acabado de abrir o modulo na memoria: se a palavra ainda e a do PS1, o acesso a 1F801FF0 cai em ps1aot_aparelho, que liga na hora, e a leitura se repete"""
+        if not s.modulos: return le
+        return le + ['srl $1,$1,23', 'xori $1,$1,0x100', 'beq $1,$0,.+12', 'lui $1,0x1f80', 'sw $0,0x1ff0($1)'] + le
     def espera(s, x, t):
         """o salto para tras em x fecha um laco que so le memoria, sempre nos mesmos enderecos? Entao o jogo espera um aviso mudar o valor (no PS1, uma interrupcao)"""
         if not s.giro or not x - 64 <= t <= x: return False
@@ -633,10 +667,11 @@ def sections(lines, stubs, prefix):
                 out.append(l)
     return out
 
-def discover(a, funcs, cover, native, seeds, sure=(), varre=True):
+def discover(a, funcs, cover, native, seeds, sure=(), varre=True, novo=None):
     """Acha funcoes a partir de enderecos conhecidos (entrada, chamadas de outras imagens) e dos jal e ponteiros lui+addiu do
     codigo ja coberto. So aceita o que se le inteiro como codigo; sure: enderecos que com certeza sao funcoes,
     aceitos mesmo pequenos ou espalhados. Preenche funcs e cover; devolve as novas."""
+    novo = cover if novo is None else novo       # onde anotar o que for achado: experimentar um candidato nao copia tudo o que ja se conhece
     seeds = set(seeds); found_all = []; sure = set(sure)      # alvo de jal em codigo ja aceito e funcao com certeza, por menor que seja
     for x in sorted(cover) if varre else ():        # ponteiros montados com lui + addiu
         i = a.w(x)
@@ -652,12 +687,12 @@ def discover(a, funcs, cover, native, seeds, sure=(), varre=True):
     seeds = {t for t in seeds if a.inimg(t) and t & 3 == 0}
     while seeds:
         t = seeds.pop()
-        if t in cover or t in native: continue
+        if t in cover or t in novo or t in native: continue
         seen = set(); todo = [t]; good = True; found = set()
         while todo and good:
             x = todo.pop()
-            while x not in seen and x not in cover:
-                if not a.inimg(x) or (a.w(x) >> 26 >= 0x20 and a.w(x) >> 21 & 31 == 0) or a.rw(a.w(x)) is None or (a.w(x) >> 26 == 0 and a.w(x) & 63 in (1, 5, 10, 11, 14, 15) + tuple(range(20, 24)) + tuple(range(28, 32)) + tuple(range(44, 64))): good = False; break
+            while x not in seen and x not in cover and x not in novo:
+                if not a.inimg(x) or (a.w(x) >> 26 >= 0x20 and a.w(x) >> 21 & 31 == 0 and t not in sure and not a.usa_zero) or not a.instrucao(a.w(x)): good = False; break
                 seen.add(x); i = a.w(x)
                 if a.is_branch(i):
                     seen.add(x + 4); op = i >> 26
@@ -669,12 +704,13 @@ def discover(a, funcs, cover, native, seeds, sure=(), varre=True):
                     if op == 2 or (op == 4 and i >> 16 & 0x3FF == 0): break
                     x += 4
                 x += 4
-        if not good or not seen or (t not in sure and len(seen) < 4 and max(seen) + 4 not in cover): continue
+        if not good or not seen or (t not in sure and len(seen) < 4 and max(seen) + 4 not in cover and max(seen) + 4 not in novo): continue
         lo = min(seen); hi = lo
         while hi in seen: hi += 4                    # daqui em diante pode ser codigo ja conhecido
-        if max(seen) >= hi and any(y not in cover for y in range(hi, max(seen))): hi = max(seen) + 4
+        if max(seen) >= hi and any(y not in cover and y not in novo for y in range(hi, max(seen))): hi = max(seen) + 4
         if lo != t or (t not in sure and len(seen) * 8 < (hi - lo)): continue
-        funcs[t] = hi - t; found_all.append(t); cover.update(range(t, hi, 4)); n_ = {f for f in found if a.inimg(f)}; seeds |= n_; sure |= n_
+        if varre and t in sure and not a.usa_zero and any(a.w(y) >> 26 >= 0x20 and a.w(y) >> 21 & 31 == 0 for y in seen): a.usa_zero = True      # o jogo guarda coisas no comeco da memoria: deixa de ser sinal de dado
+        funcs[t] = hi - t; found_all.append(t); novo.update(range(t, hi, 4)); n_ = {f for f in found if a.inimg(f)}; seeds |= n_; sure |= n_
     return found_all
 
 def vaos(a, funcs, cover, native):
@@ -694,7 +730,7 @@ def vaos(a, funcs, cover, native):
         for S in (colado, solto):
             for t in sorted(S):
                 if t in cover: continue
-                f2, c2 = {}, set(cover); n = discover(a, f2, c2, native, {t}, {t}, False)
+                f2, c2 = {}, set(); n = discover(a, f2, cover, native, {t}, {t}, False, c2)
                 if t not in f2: continue
                 fim = t + f2[t]; W = [a.w(x) for x in range(t, fim, 4)]
                 if fim not in cover and not any(w == 0x03E00008 or w >> 16 == 0x1000 or w >> 26 == 2 for w in W) or sum(w == 0 for w in W) * 2 > len(W): continue

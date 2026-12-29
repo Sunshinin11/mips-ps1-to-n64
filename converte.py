@@ -4,6 +4,7 @@ uso: converte.py JOGO.json PASTA
 
 O JSON e o de sempre (TRADUTOR.md), com "ponte" e "disco": "jogo.cue". Em "images", "file": "cd:DIR/ARQ.BIN" pega o arquivo de dentro do disco,
 e "corte": [inicio, tamanho] usa so um pedaco dele (modulos guardados dentro de outro arquivo).
+"abre": "script.py" e para modulo que o jogo guarda comprimido: o script tem uma funcao abre(bytes) que devolve o codigo como fica na RAM.
 Nada e comprimido e nenhuma ROM e montada: codigo traduzido, arquivos do disco, som em WAV e filmes no formato original saem como estao.
 O que cabe na ROM, como comprimir cada coisa e o acerto fino de velocidade sao decisoes suas, no projeto. O LEIAME.md da PASTA diz onde fica cada ajuste."""
 import json, os, re, shutil, struct, subprocess as sp, sys, tempfile
@@ -55,6 +56,8 @@ def main():
             if c:
                 if c[0] + c[1] > len(b): sys.exit('%s: o corte passa do fim de %s. O disco e o mesmo do JSON?' % (i['name'], i['file']))
                 b = b[c[0]:c[0] + c[1]]
+            if 'abre' in i:                                       # modulo comprimido no disco: o script do projeto devolve os bytes como ficam na RAM
+                f = os.path.join(aqui, i.pop('abre')); m = {}; exec(compile(open(f, encoding='utf-8').read(), f, 'exec'), m); b = m['abre'](b)
             open(q('originais', d), 'wb').write(b); i['file'] = 'originais/' + d
         s = j['ponte'].get('simbolos') if isinstance(j['ponte'], dict) else None
         if s:

@@ -109,6 +109,7 @@ Além das chaves acima, o JSON aceita:
 | `"disco": "jogo.cue"` | o disco de onde tudo sai |
 | `"file": "cd:DIR/ARQ.BIN"` | pega a imagem de dentro do disco |
 | `"corte": [inicio, tamanho]` | usa só um pedaço do arquivo, para módulos guardados dentro de outro |
+| `"abre": "script.py"` | para módulo que o jogo guarda comprimido: o script tem uma função `abre(bytes)` que devolve o código como fica na RAM |
 | `"ponte"` | liga o jogo aos módulos do kit e define o ritmo ([ponte](ponte)) |
 | `"rsp"` | laços de desenho que vão para o RSP ([laco](laco)) |
 

@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.15.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.16.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -27,6 +27,8 @@ python3 converte.py jogo.json ../meu-projeto
 ```
 
 Sai uma pasta de projeto em arquivos soltos: código traduzido, arquivos do CD iguais aos originais, som em WAV e filmes no formato original. Nada é comprimido e nenhuma ROM é montada. O `LEIAME.md` da pasta mostra onde fica cada ajuste. O JSON está em [TRADUTOR.md](TRADUTOR.md).
+
+**Jogos que já passaram por ele**, no emulador ares-64: Resident Evil 3 (da abertura até a primeira cena) e Chrono Trigger (da abertura até o quarto do Crono, com música, diálogo e controle). Nenhum foi jogado do começo ao fim.
 
 ## Módulos
 
@@ -120,6 +122,8 @@ python3 converte.py game.json ../my-project
 ```
 
 It writes a project folder of loose files: translated code, CD files identical to the originals, sound as WAV and movies in their original format. Nothing is compressed and no ROM is built. The `LEIAME.md` inside shows where each setting lives.
+
+**Games it has converted**, on the ares-64 emulator: Resident Evil 3 (from the intro to the first scene) and Chrono Trigger (from the intro to Crono's room, with music, dialogue and controls). Neither has been played from start to finish.
 
 ## Modules
 

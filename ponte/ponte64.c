@@ -143,6 +143,7 @@ void ponte_liga(void) {
         if (k) { ponte_info.modulos++; debugf("ponte: modulo %s: %d de %d funcoes\n", m->nome, k, n); }
     }
 }
+void ponte_liga_ja(void) { s_chegou = true; ponte_liga(); }
 /* ---------------------------------------------------------------- o que no PS1 acontecia sozinho, por interrupcao: anda sempre que o jogo chama a biblioteca ou espera parado num laco */
 volatile uint32_t ponte_vb;
 #define s_vb ponte_vb
@@ -187,7 +188,19 @@ static void copia(uint32_t *d, uint32_t a, int n) { for (int i = 0; i < n; i++) 
 static void ambiente(uint32_t e) {
     copia(s_env, e, 23); Ambiente a = { .clip = ret(e), .ox = ps1_r16(e + 8), .oy = ps1_r16(e + 10), .janela = ret(e + 12), .pagina = ps1_r16(e + 20), .limpa = ps1_r8(e + 24), .r = ps1_r8(e + 25), .g = ps1_r8(e + 26), .b = ps1_r8(e + 27) }; tela64_ambiente(&a);
 }
+/* estes dois a Sony limita ao tamanho da memoria de video, que so o ResetGraph dela sabe. Os numeros do pacote sao os do original */
+static int beira(int v, int m) { return v < 0 ? 0 : v > m ? m : v; }
+static uint32_t ponta(int op, int x, int y) { return (uint32_t)op << 24 | beira((int16_t)y, 511) << 10 | beira((int16_t)x, 1023); }
+static void area(uint32_t p, const Ret *r) { ps1_w32(p + 4, ponta(0xE3, r->x, r->y)); ps1_w32(p + 8, ponta(0xE4, r->x + r->w - 1, r->y + r->h - 1)); }
 static void lista(uint32_t p) { tela64_lista((const uint32_t *)p); poe(s_dcb, 0, 0, 0, NULL); }
+N(SetDrawArea) { A(2); Ret r = ret(a[1]); ps1_w8(a[0] + 3, 2); area(a[0], &r); NADA; }
+N(SetDrawEnv) {
+    A(2); uint32_t p = a[0], e = a[1]; Ret r = ret(e), t = ret(e + 12); int n = 6; area(p, &r); int ox = (int16_t)ps1_r16(e + 8), oy = (int16_t)ps1_r16(e + 10);
+    ps1_w32(p + 12, 0xE5000000u | (oy & 2047) << 11 | (ox & 2047)); ps1_w32(p + 16, 0xE1000000u | (ps1_r8(e + 22) ? 0x200 : 0) | (ps1_r8(e + 23) ? 0x400 : 0) | (ps1_r16(e + 20) & 0x9FF));
+    ps1_w32(p + 20, 0xE2000000u | (-t.w & 255) >> 3 | (-t.h & 255) >> 3 << 5 | (t.x & 255) >> 3 << 10 | (t.y & 255) >> 3 << 15); ps1_w32(p + 24, 0xE6000000u);
+    if (ps1_r8(e + 24)) { ps1_w32(p + 28, 0x60000000u | ps1_r8(e + 27) << 16 | ps1_r8(e + 26) << 8 | ps1_r8(e + 25)); ps1_w32(p + 32, (uint32_t)(r.y - oy) << 16 | ((r.x - ox) & 0xFFFF)); ps1_w32(p + 36, (uint32_t)beira(r.h, 511) << 16 | beira(r.w, 1023)); n = 9; }
+    ps1_w8(p + 3, n); NADA;
+}
 N(ResetGraph) { A(1); s_fn = 0; if ((a[0] & 7) != 1) s_dcb = 0; SAI(0); } N(SetGraphDebug) { A(1); int v = s_dbg; s_dbg = a[0]; SAI(v); } N(GetGraphDebug) { A(1); SAI(s_dbg); } N(GetGraphType) { A(1); SAI(0); }
 N(SetGraphReverse) { A(1); int v = s_rev; s_rev = a[0]; SAI(v); } N(SetGraphQueue) { A(1); int v = s_fil; s_fil = a[0]; SAI(v); } N(SetDispMask) { A(1); tela64_apaga(!a[0]); NADA; }
 N(DrawSync) { A(1); if (!a[0]) tela64_espera(); SAI(0); } N(DrawSyncCallback) { A(1); uint32_t v = s_dcb; s_dcb = a[0]; SAI(v); }
