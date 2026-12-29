@@ -87,7 +87,7 @@ O pano usa textura grande, caso ruim para o jeito do PS1. Mudar pontos custa pro
 - Contra o jeito do PS1, na mesma pose: contorno igual, com diferença só na linha da borda (anel: 236 pontos em 12 mil). Luz das faces lisas igual ou a um degrau de cor (de 32).
 - Mundo 7 vezes maior: 5 pontos de diferença no contorno, em 48 mil.
 - Um modelo de disco de PS1, de 560 faces, convertido e desenhado inteiro.
-- Dois lutadores do Tekken 3 (22 ossos, cerca de 1.100 triângulos cada), convertidos do disco e postos numa pose tirada da luta: comparados a olho com o port, pose, tamanho e luz batem. O conversor desse formato não está aqui.
+- Dois lutadores do Tekken 3 (22 ossos, cerca de 1.100 triângulos cada), convertidos do disco e animados com 137 passos seguidos de uma luta: 3,5 ms de processador por quadro, sem perder quadro no ares-64. Comparados com o port em seis momentos: pose, tamanho, textura e luz batem. O conversor desse formato não está aqui.
 - Pano, cabeça e braço, em duas poses cada: contorno igual ao do jeito do PS1, com diferença só na linha da borda.
 
 ## O que sai diferente do PS1
@@ -195,7 +195,7 @@ The cloth uses a large texture, a bad case for the PS1 way. Changing vertices co
 - Against the PS1 way in the same pose: same outline, differing only along the edge line (ring: 236 pixels out of 12 thousand). Flat face lighting is equal or one color step (of 32) away.
 - World 7 times larger: 5 pixels of outline difference out of 48 thousand.
 - One model from a PS1 disc, 560 faces, converted and drawn whole.
-- Two Tekken 3 fighters (22 bones, about 1,100 triangles each), converted from the disc and put in a pose taken from a fight: compared by eye with the port, pose, size and lighting match. The converter for that format is not included.
+- Two Tekken 3 fighters (22 bones, about 1,100 triangles each), converted from the disc and animated with 137 consecutive steps of a fight: 3.5 ms of CPU per frame, no dropped frames on ares-64. Compared with the port at six moments: pose, size, texture and lighting match. The converter for that format is not included.
 - Cloth, head and arm, two poses each: same outline as the PS1 way, differing only along the edge line.
 
 ## What looks different from the PS1

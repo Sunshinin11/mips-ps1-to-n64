@@ -94,10 +94,12 @@ seq_passo(1); som_passo(1);               // uma vez por quadro
 
 Para usar os nomes do PS1 (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), compile `psyq_som.c` com `-DCOM_SEQ`.
 
-- **Conferido:** 23 sequências de dois jogos (79 mil notas) contra um leitor independente: nenhuma nota diferente, e o tempo nunca passou de 1,4 quadro de atraso. No N64 (ares-64), repetição, dobra de tom e partes de SEP foram medidas no som gravado do [exemplo](../examples/sequencia).
+- **Conferido com o PS1:** 23 sequências de dois jogos tocadas no PC por este módulo e pelo código original da libsnd, comparando a cada quadro o que chega ao chip: tom, volume dos dois lados e envelope. Das 75 mil notas, cerca de 98% são iguais, fora arredondamento. O que sobra é quase tudo mudança que cai um quadro antes ou depois.
+- **Igual ao PS1 até nos defeitos que se ouvem:** andamento arredondado, dobra de tom em degraus e troca de volume que pega o instrumento inteiro.
+- **A música pode** repetir trechos (pelos controles 98 e 6), mudar o alcance da dobra e o envelope dos instrumentos.
 - **Custo:** 0,1% do processador no exemplo, que tem poucas notas.
-- **Ainda não comparado** com a gravação do jogo original.
-- **Não faz:** portamento, vibrato, mudança do banco pela música (dados NRPN) nem `SsSeqSetNext`.
+- **Diferente de propósito:** `seq_volume` vale na hora; no PS1 só vale a partir da próxima nota.
+- **Não faz:** portamento, vibrato, troca do tipo de eco pela música nem `SsSeqSetNext`.
 
 ## O que não faz (ainda)
 
@@ -163,10 +165,12 @@ seq_passo(1); som_passo(1);               // once per frame
 
 To use the PS1 names (`SsSeqPlay`, `SsSepOpen`, `SsSeqCalledTbyT`...), build `psyq_som.c` with `-DCOM_SEQ`.
 
-- **Checked:** 23 sequences from two games (79 thousand notes) against an independent reader: no note differs, and timing is never more than 1.4 frames late. On the N64 (ares-64), looping, pitch bend and SEP parts were measured in the recorded sound of the [example](../examples/sequencia).
+- **Checked against the PS1:** 23 sequences from two games played on a PC by this module and by the original libsnd code, comparing on every frame what reaches the chip: pitch, volume on both sides and envelope. Of 75 thousand notes, about 98% are equal, apart from rounding. Most of the rest is a change landing one frame earlier or later.
+- **Like the PS1 even in its audible flaws:** rounded tempo, stepped pitch bend, and volume changes that hit the whole instrument.
+- **The music can** repeat sections (through controllers 98 and 6) and change the bend range and envelope of instruments.
 - **Cost:** 0.1% of the CPU in the example, which has few notes.
-- **Not yet compared** with a recording of the original game.
-- **Not supported:** portamento, vibrato, bank changes made by the music (NRPN data) and `SsSeqSetNext`.
+- **Different on purpose:** `seq_volume` acts at once; on the PS1 it only affects the next notes.
+- **Not supported:** portamento, vibrato, reverb type changes made by the music and `SsSeqSetNext`.
 
 ## What it does not do (yet)
 

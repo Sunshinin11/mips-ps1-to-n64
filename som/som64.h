@@ -29,7 +29,8 @@ void som_mono(bool sim);
 void som_mestre(float v);
 /* ---- para tocadores de sequencia (seq64.c) */
 const uint8_t *som_tom_dados(int banco, int prog, int tom);     /* os 32 bytes do tom no cabecalho VAB; NULL se nao existe */
-void som_ajusta(int voz, int banco, int prog, int tom, float vol, int pan, float esq, float dir);     /* volume da nota que ja toca */
+void som_ajusta(int voz, int banco, int prog, int tom, float vol, int pan, float esq, float dir);     /* volume da nota que ja toca. Como na libsnd,
+                                                                    a posicao do tom sai do primeiro programa do banco, nao do que toca: e um erro da Sony que se ouve no jogo */
 void som_dobra(int voz, float semitons);                        /* desvia o tom da nota que ja toca */
 void som_volume_programa(int banco, int prog, int vol);
 void som_eco_forca(float esq, float dir);                       /* muda a forca sem mudar o modo */

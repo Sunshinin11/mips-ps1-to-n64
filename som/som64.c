@@ -104,8 +104,8 @@ static const uint8_t *tom(int b, int prog, int tone, int *mv, int *mp) {
 }
 int som_tons(int b, int prog, int t, int *lo, int *hi) { int a, c; const uint8_t *q = tom(b, prog, t, &a, &c); if (!q) return 0; *lo = q[6]; *hi = q[7]; return 1; }
 /* volume e posicao: o da nota, do tom, do programa e do banco, com as contas da libsnd */
-static void lados(const Banco *k, const uint8_t *t, int mv, int mp, float vol, int pan, float e, float d, float *l, float *r) {
-    vol = vol * k->vol * mv * t[2] / (127.0f * 127 * 127 * 127); float L = vol * e, R = vol * d; int pp[3] = { t[3], mp, pan };
+static void lados(const Banco *k, const uint8_t *t, int mv, int mp, float vol, int pan, int pt, float e, float d, float *l, float *r) {
+    vol = vol * k->vol * mv * t[2] / (127.0f * 127 * 127 * 127); float L = vol * e, R = vol * d; int pp[3] = { pt, mp, pan };
     for (int i = 0; i < 3; i++) if (pp[i] < 64) R = R * pp[i] / 63; else L = L * (127 - pp[i]) / 63;
     if (s_mo) L = R = L > R ? L : R;
     *l = L; *r = R;
@@ -114,9 +114,10 @@ const uint8_t *som_tom_dados(int b, int prog, int tn) { int a, c; return tom(b, 
 void som_volume_programa(int b, int prog, int v) { if (b >= 0 && b < SOM_BANCOS && s_bk[b].vh && prog >= 0 && prog < 128) s_bk[b].vh[33 + prog * 16] = v; }
 void som_ajusta(int v, int b, int prog, int tn, float vol, int pan, float e, float d) {
     int mv, mp; const uint8_t *t; if (!s_on || v < 0 || v >= SOM_VOZES || !toca(v) || !(t = tom(b, prog, tn, &mv, &mp))) return;
-    float L, R; lados(&s_bk[b], t, mv, mp, vol, pan, e, d, &L, &R); s_v[v].l = L * L; s_v[v].r = R * R; volume(v);
+    float L, R; lados(&s_bk[b], t, mv, mp, vol, pan, s_bk[b].vh[0x820 + tn * 32 + 3], e, d, &L, &R); s_v[v].l = L * L; s_v[v].r = R * R; volume(v);
 }
-void som_dobra(int v, float st) { if (!s_on || v < 0 || v >= SOM_VOZES || !toca(v)) return; float hz = s_v[v].hz * exp2f(st / 12); mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
+void som_dobra(int v, float st) { if (!s_on || v < 0 || v >= SOM_VOZES || !toca(v)) return; float hz = s_v[v].hz * exp2f(st / 12), m = 176400.0f / (1 << s_v[v].niv); if (hz > m) hz = m;
+    mixer_ch_set_freq(s_v[v].ch, hz > FLIM ? FLIM : hz); }
 int som_toca_nota(int v, int b, int prog, int tn, int note, int fine, float vol, int pan) {
     int mv, mp; const uint8_t *t;
     if (!s_on || v < 0 || v >= SOM_VOZES || !(t = tom(b, prog, tn, &mv, &mp))) return -1;
@@ -124,10 +125,11 @@ int som_toca_nota(int v, int b, int prog, int tn, int note, int fine, float vol,
     if (vag <= 0 || vag >= k->nid) return -1;
     int id = rd16(k->ids + vag * 2), fi = (fine + t[5]) / 8, st = note + 60 - t[4];
     if (fi >= 16) { st++; fi -= 16; }
-    float hz = 44100.0f * exp2f((st * 16 + fi) / 192.0f - 5); int nv; wav64_t *w = amostra(id, &hz, &nv);
+    float hz = 44100.0f * exp2f((st * 16 + fi) / 192.0f - 5); if (hz > 176400) hz = 176400;        /* o chip trava em 4 vezes */
+    int nv; wav64_t *w = amostra(id, &hz, &nv);
     if (!w) return -1;
     if (hz > FLIM) hz = FLIM;
-    float L, R; lados(k, t, mv, mp, vol, pan, 1, 1, &L, &R);
+    float L, R; lados(k, t, mv, mp, vol, pan, t[3], 1, 1, &L, &R);
     int c = canal(v); Voz *p = &s_v[v];
     p->id = id; p->niv = nv; p->eco = s_ecof >> v & 1 ? s_ecoq >> v & 1 : t[1] >> 2 & 1; eco64_canal(c, p->eco); p->hz = hz; p->l = L * L; p->r = R * R; p->a1 = t[16] | t[17] << 8; p->a2 = t[18] | t[19] << 8; p->env = p->ac = 0; p->fase = 1;
     envelope(p, 400); w->wave.frequency = hz; volume(v); wav64_play(w, c);
