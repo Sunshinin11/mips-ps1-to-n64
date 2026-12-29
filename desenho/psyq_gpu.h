@@ -101,12 +101,20 @@ void AddPrim(void *ot, void *p), AddPrims(void *ot, void *a, void *b), CatPrim(v
 void SetPolyF3(POLY_F3 *p), SetPolyF4(POLY_F4 *p), SetPolyFT3(POLY_FT3 *p), SetPolyFT4(POLY_FT4 *p), SetPolyG3(POLY_G3 *p), SetPolyG4(POLY_G4 *p), SetPolyGT3(POLY_GT3 *p), SetPolyGT4(POLY_GT4 *p), SetLineF2(LINE_F2 *p), SetLineF3(LINE_F3 *p), SetLineF4(LINE_F4 *p), SetLineG2(LINE_G2 *p), SetLineG3(LINE_G3 *p), SetLineG4(LINE_G4 *p), SetSprt(SPRT *p), SetSprt8(SPRT_8 *p), SetSprt16(SPRT_16 *p), SetTile(TILE *p), SetTile1(TILE_1 *p), SetTile8(TILE_8 *p), SetTile16(TILE_16 *p);
 /* LoadImage le os dados como vieram do disco. Quando o proprio jogo calcula a imagem ou a paleta em memoria (vetor de u_short), use LoadImage16, ou diga aqui
  * como cada endereco esta: devolva 0 = do disco, 1 = u_short calculado, 2 = u_short dentro de palavras de 32 bits */
+/* TIM: ReadTIM devolve a proxima do arquivo aberto por OpenTIM; NULL = acabou. crect e prect sao copias, que o jogo pode mudar antes do LoadImage */
+typedef struct { u_long mode; RECT *crect; u_long *caddr; RECT *prect; u_long *paddr; } TIM_IMAGE;
+int OpenTIM(u_long *p); TIM_IMAGE *ReadTIM(TIM_IMAGE *t);
 int LoadImage16(RECT *r, u_short *p), StoreImage16(RECT *r, u_short *p); extern int (*psyq_gpu_modo)(const void *p);
 /* texto de depuracao. O primeiro argumento de FntPrint pode ser a janela, como no PS1 */
 void FntLoad(int tx, int ty); int FntOpen(int x, int y, int w, int h, int isbg, int n), SetDumpFnt(int id); u_long *FntFlush(int id);
 #ifndef PSYQ_GPU_C
 int FntPrint();                          /* sem argumentos declarados, como na libgpu: FntPrint("x %d", x) ou FntPrint(janela, "x %d", x) */
 #endif
+#define FntPrintf FntPrint
+int KanjiFntOpen(int x, int y, int w, int h, int dx, int dy, int cx, int cy, int isbg, int n), KanjiFntPrint(int id, const char *f, ...); u_long *KanjiFntFlush(int id); void KanjiFntClose(int id); TIM_IMAGE *Krom2Tim(u_short s, TIM_IMAGE *t);      /* sem a fonte da BIOS: letras de largura cheia saem na fonte do SDK, e as japonesas como ? */
+int LoadImage2(RECT *r, u_long *p), StoreImage2(RECT *r, u_long *p), MoveImage2(RECT *r, int x, int y), GetTimSize(u_long *p), GetGraphType(void), GetGraphDebug(void), SetGraphReverse(int m), SetGraphQueue(int m), GetODE(void), IsIdleGPU(int n), CheckPrim(char *s, u_long *p);
+u_long DrawSyncCallback(void (*f)(void)), *BreakDraw(void); void ContinueDraw(u_long *a, u_long *b), DrawOTag2(u_long *p), DrawOTagIO(u_long *p), GetDrawMode(int *dfe, int *dtd, int *tp, RECT *tw), GetDrawOffset(u_short *o); DRAWENV *GetDrawEnv2(DRAWENV *e); RECT *GetDrawArea(RECT *r), *GetTexWindow(RECT *r);
+void DumpOTag(u_long *p), DumpDrawEnv(DRAWENV *e), DumpDispEnv(DISPENV *e), DumpTPage(u_short t), DumpClut(u_short c);
 /* relogio (se o projeto nao tiver as suas) */
 int VSync(int m); int VSyncCallback(void (*f)(void));
 #undef ALINHA

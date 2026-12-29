@@ -15,7 +15,7 @@ typedef void (*CdlCB)(uint8_t, uint8_t *);
 enum { Setloc = 2, Play = 3, ReadN = 6, Stop = 8, Pause = 9, Setfilter = 13, Setmode = 14, GetlocL = 16, GetlocP = 17, ReadS = 27 };
 __attribute__((weak)) void cd64_toca(int lba, int arquivo, int canal) {}        /* o jogo pediu musica/fala deste setor; -1 = pare */
 __attribute__((weak)) int cd64_setor(void) { return -1; }                         /* em que setor a musica esta; -1 = nao toca */
-static int s_lba, s_arq, s_can; static bool s_lendo; static uint8_t s_modo; static CdlCB s_cs, s_cr, s_cl;
+static int s_vid = -1, s_com; static int s_lba, s_arq, s_can; static bool s_lendo; static uint8_t s_modo; static CdlCB s_cs, s_cr, s_cl;
 static int bcd(int v) { return (v >> 4) * 10 + (v & 15); }
 static int pbcd(int v) { return (v / 10) << 4 | v % 10; }
 int CdPosToInt(const CdlLOC *p) { return (bcd(p->minute) * 60 + bcd(p->second)) * 75 + bcd(p->sector) - 150; }
@@ -32,12 +32,13 @@ CdlFILE *CdSearchFile(CdlFILE *f, const char *nome) {
     CdIntToPos(a->lba, &f->pos); f->size = a->tam; const char *n = strrchr(a->nome, '/'); snprintf(f->name, sizeof f->name, "%.13s;1", n ? n + 1 : a->nome); return f;
 }
 int CdControl(uint8_t c, const uint8_t *p, uint8_t *r) {
+    s_com = c; if (c == Play || c == ReadN || c == ReadS || c == Stop || c == Pause) s_vid = -1;
     switch (c) {
     case Setloc: if (p) s_lba = CdPosToInt((const CdlLOC *)p); break;
     case Setmode: if (p) s_modo = *p; break;
     case Setfilter: if (p) { s_arq = p[0]; s_can = p[1]; } break;
     case Play: cd64_toca(s_lba, -1, 0); break;
-    case ReadN: case ReadS: if (p) s_lba = CdPosToInt((const CdlLOC *)p); if (s_modo & 0x40) cd64_toca(s_lba, s_arq, s_can); else { s_lendo = true; } break;
+    case ReadN: case ReadS: if (p) s_lba = CdPosToInt((const CdlLOC *)p); if (s_modo & 0x40) { s_lendo = false; s_vid = s_lba; cd64_toca(s_lba, s_modo & 8 ? s_arq : -1, s_modo & 8 ? s_can : -1); } else { s_lendo = true; } break;
     case Stop: case Pause: if (!s_lendo) cd64_toca(-1, 0, 0); s_lendo = false; break;
     case GetlocL: case GetlocP: if (r) { int l = cd64_setor(); memset(r, 0, 8); CdIntToPos(l >= 0 ? l : s_lba, (CdlLOC *)(r + (c == GetlocP ? 5 : 0))); } break;
     }
@@ -50,15 +51,33 @@ int CdControlF(uint8_t c, const uint8_t *p) { return CdControl(c, p, NULL); }
 int CdSync(int m, uint8_t *r) { if (r) r[0] = CdStatus(); return 2; }           /* CdlComplete */
 int CdRead(int n, void *d, int modo) { disco_setores(s_lba, n, d); s_lba += n; if (s_cl) s_cl(2, NULL); return 1; }
 int CdReadSync(int m, uint8_t *r) { if (r) r[0] = 2; return 0; }
-int CdRead2(int modo) { s_modo = modo; s_lendo = true; return 1; }
+int CdRead2(int modo) { s_modo = modo; return CdControl(ReadS, NULL, NULL); }
 /* leitura setor a setor: cada CdReady entrega o setor seguinte */
-static uint8_t s_set[2048] __attribute__((aligned(16))); static int s_pos = 2048;
-int CdReady(int m, uint8_t *r) { if (!s_lendo) return 0; disco_setores(s_lba++, 1, s_set); s_pos = 0; if (r) r[0] = CdStatus(); return 1; }     /* CdlDataReady */
-int CdGetSector(void *d, int pal) { int n = pal * 4; if (n > 2048 - s_pos) n = 2048 - s_pos; memcpy(d, s_set + s_pos, n); s_pos += n; return 1; }
+static uint8_t s_set[12 + 2048] __attribute__((aligned(16))); static int s_pos = sizeof s_set;
+int CdReady(int m, uint8_t *r) { if (!s_lendo) return 0; CdlLOC l; memset(s_set, 0, 12); CdIntToPos(s_lba, &l); memcpy(s_set, &l, 3); s_set[3] = 2; s_set[6] = s_set[10] = 8; disco_setores(s_lba++, 1, s_set + 12); s_pos = s_modo & 0x20 ? 0 : 12;      /* modo de 2340 bytes: o cabecalho vem antes */ if (r) r[0] = CdStatus(); return 1; }     /* CdlDataReady */
+int CdGetSector(void *d, int pal) { int n = pal * 4; if (n > (int)sizeof s_set - s_pos) n = sizeof s_set - s_pos; memcpy(d, s_set + s_pos, n); s_pos += n; return 1; }
 int CdDataSync(int m) { return 0; }
 CdlCB CdSyncCallback(CdlCB f) { CdlCB a = s_cs; s_cs = f; return a; }
 CdlCB CdReadyCallback(CdlCB f) { CdlCB a = s_cr; s_cr = f; return a; }
 CdlCB CdReadCallback(CdlCB f) { CdlCB a = s_cl; s_cl = f; return a; }
+int cd64_video(void) { return s_vid; }
+__attribute__((weak)) void cd64_volume(float e, float d) {}
+int CdMix(const uint8_t *v) { cd64_volume(v[0] / 128.f, v[2] / 128.f); return 1; }
+int CdLastCom(void) { return s_com; }
+CdlLOC *CdLastPos(void) { static CdlLOC l; return CdIntToPos(s_lba, &l); }
+int CdGetToc(CdlLOC *t) { CdIntToPos(0, &t[1]); CdIntToPos(74 * 60 * 75, &t[0]); return 1; }      /* so a faixa de dados: faixas de audio viram arquivos */
+int CdGetDiskType(void) { return 2; }
+int CdPlay(int m, int *t, int o) { static int s_f; if (m == 3) return s_f; if (m == 0) { cd64_toca(-1, 0, 0); return s_f = -1; } s_f = o; debugf("psyq64: CdPlay: faixa de audio %d; converta-a e toque com som_musica\n", t ? t[o] : -1); return 0; }
+int CdReadFile(char *n, uint32_t *d, int nb) { CdlFILE f; if (!CdSearchFile(&f, n)) return 0; if (!nb || nb > (int)f.size) nb = f.size; CdControl(Setloc, (uint8_t *)&f.pos, NULL); CdRead((nb + 2047) / 2048, d, 0x80); return nb; }
+struct EXEC *CdReadExec(char *n) { debugf("psyq64: CdReadExec(%s): codigo do PS1 nao roda aqui; compile o modulo junto com o port\n", n); return NULL; }
+void CdReadBreak(void) { s_lendo = false; }
+int CdGetSector2(void *d, int pal) { return CdGetSector(d, pal); }
+void *CdDataCallback(void (*f)(void)) { return NULL; }
+void def_cbsync(uint8_t i, uint8_t *r) {}
+void def_cbready(uint8_t i, uint8_t *r) {}
+void def_cbread(uint8_t i, uint8_t *r) {}
+char *CdComstr(uint8_t c) { static char *n[] = { "CdlSync", "CdlNop", "CdlSetloc", "CdlPlay", "CdlForward", "CdlBackward", "CdlReadN", "CdlStandby", "CdlStop", "CdlPause", "CdlReset", "CdlMute", "CdlDemute", "CdlSetfilter", "CdlSetmode", "CdlGetparam", "CdlGetlocL", "CdlGetlocP", "?", "CdlGetTN", "CdlGetTD", "CdlSeekL", "CdlSeekP", "?", "?", "?", "?", "CdlReadS" }; return c < 28 ? n[c] : "none"; }
+char *CdIntstr(uint8_t i) { static char *n[] = { "NoIntr", "DataReady", "Complete", "Acknowledge", "DataEnd", "DiskError" }; return n[i < 6 ? i : 0]; }
 /* para jogos que leem dentro do CdReadyCallback: entrega ate n setores. Chame uma vez por quadro (150 setores/s no PS1 = 2 ou 3 por quadro; aqui pode ser mais) */
 void cd64_passo(int n) { uint8_t r[8]; while (n-- > 0 && s_lendo && s_cr) { CdReady(0, r); s_cr(1, r); } }
 #endif
@@ -71,8 +90,10 @@ uint32_t PadRead(int id) { return ctl_botoes(0) | (uint32_t)ctl_botoes(1) << 16;
 void PadStop(void) {}
 void PadInitDirect(uint8_t *a, uint8_t *b) { s_pb[0] = a; s_pb[1] = b; ctl_init(); }
 void InitPAD(uint8_t *a, int na, uint8_t *b, int nb) { PadInitDirect(a, b); }
-void PadStartCom(void) { s_pon = true; }
-void PadStopCom(void) { s_pon = false; }
+__attribute__((weak)) void tap64_passo(void) {}
+__attribute__((weak)) void tap64_liga(bool s) {}
+void PadStartCom(void) { s_pon = true; tap64_liga(true); }
+void PadStopCom(void) { s_pon = false; tap64_liga(false); }
 int StartPAD(void) { s_pon = true; return 1; }
 void StopPAD(void) { s_pon = false; }
 int PadChkVsync(void) { return 1; }
@@ -85,7 +106,7 @@ int PadInfoAct(int p, int a, int t) { return a < 0 ? 2 : t == 1 ? 1 : t == 4 ? 1
 int psyq64_tipo(int p) { uint8_t b[8]; ctl_pacote(p, b); return b[0] ? 0 : b[1] >> 4; }
 /* uma vez por quadro (o PS1 fazia isto na interrupcao da tela) */
 void pad64_passo(void) {
-    ctl_passo(); if (!s_pon) return;
+    ctl_passo(); tap64_passo(); if (!s_pon) return;
     for (int i = 0; i < 2; i++) {
         uint8_t b[8]; int n = ctl_pacote(i, b); if (s_pb[i]) memcpy(s_pb[i], b, b[0] ? 2 : n);
         if (!s_act[i]) continue;
@@ -98,7 +119,9 @@ void pad64_passo(void) {
 #ifndef SEM_BU
 /* ---- memory card pelo caminho da BIOS: open("bu00:BASLUS-00067ABC", ...). Troque no jogo open por bu_open, read por bu_read e assim por diante.
  * O arquivo fica na memoria enquanto aberto e vai para o Controller Pak no fechamento. bu00 e o controle 1, bu10 o controle 2 */
+#ifndef KIT_LIBAPI
 typedef struct { char name[20]; int32_t attr, size; void *next; int32_t head; char system[4]; } DIRENTRY;
+#endif
 static struct { char nome[24]; uint8_t *d; int porta, tam, pos; bool usa, mudou; } B[4]; static CartaoSave s_ls[32]; static int s_ln, s_li;
 int bu64_erro;                                              /* CARTAO_* da ultima operacao */
 static int bu(const char *n, int *p) { if (strncmp(n, "bu", 2) || !n[2] || !n[3] || n[4] != ':') return -1; *p = n[2] == '1'; return 5; }
@@ -130,6 +153,11 @@ int bu_close(int f) {
 }
 int bu_erase(const char *n) { int p, k = bu(n, &p); return k >= 0 && !(bu64_erro = cartao_apaga(p, n + k)); }
 int bu_format(const char *n) { int p; return bu(n, &p) >= 0 && !(bu64_erro = cartao_formata(p)); }
+int bu_ioctl(int f, int c, int a) { return -1; }
+int bu_rename(const char *a, const char *b) {      /* le, grava com o nome novo e so entao apaga o antigo */
+    int p, q, k = bu(a, &p), l = bu(b, &q); if (k < 0 || l < 0) return 0; int t = 15 * 8192; uint8_t *d = malloc(t); if (!d) return 0;
+    t = cartao_le(p, a + k, d, t); int r = t < 0 ? t : cartao_grava(q, b + l, d, t); free(d); if (!r) r = cartao_apaga(p, a + k); bu64_erro = r; return !r;
+}
 static bool combina(const char *p, const char *s) { for (; *p; p++, s++) { if (*p == '*') return true; if (!*s || (*p != '?' && *p != *s)) return false; } return !*s; }
 static char s_pd[24];
 DIRENTRY *bu_nextfile(DIRENTRY *d) {

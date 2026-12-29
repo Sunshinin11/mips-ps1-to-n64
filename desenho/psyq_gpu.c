@@ -7,11 +7,13 @@
 #include "psyq_gpu.h"
 #include "tela64.h"
 #define FRACA __attribute__((weak))
+FRACA void bios64_passo(void) {}         /* sistema/bios64.c: contadores do PS1 */
 static DRAWENV s_env; static DISPENV s_disp; int (*psyq_gpu_modo)(const void *p); static bool s_pronto;
 static int modo(const void *p) { return psyq_gpu_modo ? psyq_gpu_modo(p) : TM_DISCO; }
 int ResetGraph(int m) { if (!s_pronto) { s_pronto = true; tela64_init(); tela64_apaga(true); } return 0; }
 int SetGraphDebug(int n) { return 0; }
 void SetDispMask(int m) { tela64_apaga(!m); }
+static void (*s_dcb)(void);
 int DrawSync(int m) { if (!m) tela64_espera(); return 0; }
 int LoadImage(RECT *r, u_long *p) { tela64_carrega((Ret *)r, p, modo(p)); return 0; }
 int StoreImage(RECT *r, u_long *p) { tela64_guarda((Ret *)r, p, modo(p)); return 0; }
@@ -27,7 +29,7 @@ u_short LoadClut(u_long *p, int x, int y) { RECT r = { x, y, 256, 1 }; LoadImage
 u_short LoadClut2(u_long *p, int x, int y) { RECT r = { x, y, 16, 1 }; LoadImage(&r, p); return getClut(x, y); }
 u_long *ClearOTag(u_long *ot, int n) { for (int i = 0; i < n - 1; i++) ot[i] = (u_long)&ot[i + 1] & 0xFFFFFF; ot[n - 1] = 0xFFFFFF; return ot; }
 u_long *ClearOTagR(u_long *ot, int n) { for (int i = n - 1; i > 0; i--) ot[i] = (u_long)&ot[i - 1] & 0xFFFFFF; ot[0] = 0xFFFFFF; return ot; }
-void DrawOTag(u_long *p) { tela64_lista((const uint32_t *)p); }
+void DrawOTag(u_long *p) { tela64_lista((const uint32_t *)p); if (s_dcb) s_dcb(); }      /* o aviso de fim sai aqui: a lista ja foi entregue ao RDP */
 void DrawPrim(void *p) { u_long t = *(u_long *)p; termPrim(p); tela64_lista(p); *(u_long *)p = t; }
 void DrawOTagEnv(u_long *p, DRAWENV *e) { PutDrawEnv(e); DrawOTag(p); }
 DRAWENV *PutDrawEnv(DRAWENV *e) {
@@ -90,10 +92,22 @@ void SetTile16(TILE_16 *p) { setTile16(p); }
 static volatile uint32_t s_vb; static uint32_t s_ult; static void (*s_vcb)(void); static bool s_vi; static void vb(void) { s_vb++; }
 static void vi(void) { if (!s_vi) { s_vi = true; register_VI_handler(vb); } }
 FRACA int VSyncCallback(void (*f)(void)) { s_vcb = f; return 0; }
+static void (*s_vcs[8])(void); int VSyncCallbacks(int c, void (*f)(void)) { if (c == 4) return VSyncCallback(f); if (c < 0 || c > 7) return 0; s_vcs[c] = f; return 1; }
 FRACA int VSync(int m) {
-    vi(); if (m < 0) return s_vb; if (m == 1) return 0; tela64_vsync(); uint32_t alvo = m > 1 ? s_ult + m : s_vb + 1, antes = s_ult;
-    while ((int32_t)(s_vb - alvo) < 0) if (tela64_ocioso) tela64_ocioso();
-    s_ult = s_vb; if (s_vcb) for (uint32_t i = antes; i != s_ult && i < antes + 4; i++) s_vcb(); return 0;
+    bios64_passo(); vi(); if (m < 0) return s_vb; if (m == 1) return 0; tela64_vsync(); uint32_t alvo = m > 1 ? s_ult + m : s_vb + 1, antes = s_ult;
+    while ((int32_t)(s_vb - alvo) < 0) { bios64_passo(); if (tela64_ocioso) tela64_ocioso(); }
+    s_ult = s_vb; for (uint32_t i = antes; i != s_ult && i < antes + 4; i++) { if (s_vcb) s_vcb(); for (int k = 0; k < 8; k++) if (s_vcs[k]) s_vcs[k](); } return 0;
+}
+
+/* ---- TIM: como veio do disco (little-endian) */
+static const u_char *s_tim; static u_long le32(const u_char *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u_long)p[3] << 24; }
+static const u_char *tim_parte(const u_char *p, RECT *r, u_long **d) { r->x = p[4] | p[5] << 8; r->y = p[6] | p[7] << 8; r->w = p[8] | p[9] << 8; r->h = p[10] | p[11] << 8; *d = (u_long *)(p + 12); return p + le32(p); }
+int OpenTIM(u_long *p) { s_tim = (const u_char *)p; return 0; }
+TIM_IMAGE *ReadTIM(TIM_IMAGE *t) {
+    static RECT guarda[16][2]; static int vez; const u_char *p = s_tim; if (!p || le32(p) != 0x10 || le32(p + 4) & ~15u) return NULL;
+    RECT *r = guarda[vez = (vez + 1) & 15]; t->mode = le32(p + 4); p += 8; t->crect = NULL; t->caddr = NULL;
+    if (t->mode & 8) p = tim_parte(p, t->crect = &r[0], &t->caddr);
+    s_tim = tim_parte(p, t->prect = &r[1], &t->paddr); return t;
 }
 
 /* ---- FntPrint: o texto de depuracao, com a fonte embutida do SDK. A posicao na memoria de video (FntLoad) nao importa aqui */
@@ -125,3 +139,40 @@ u_long *FntFlush(int id) {
     if (id >= s_fntn) return NULL;
     static DR_NATIVO p; SetDrawNativo(&p, fnt_poe, &s_fnt[id]); termPrim(&p); DrawPrim(&p); DrawSync(0); s_fnt[id].n = 0; return (u_long *)&p;
 }
+
+/* ---- o resto da libgpu */
+int LoadImage2(RECT *r, u_long *p) { return LoadImage(r, p); }
+int StoreImage2(RECT *r, u_long *p) { return StoreImage(r, p); }
+int MoveImage2(RECT *r, int x, int y) { return MoveImage(r, x, y); }
+int GetTimSize(u_long *p) { const u_char *b = (const u_char *)p, *q = b + 8; if (le32(b) != 0x10) return -1; if (le32(b + 4) & 8) q += le32(q); return q + le32(q) - b; }
+int GetGraphType(void) { return 0; }
+int GetGraphDebug(void) { return 0; }
+int SetGraphReverse(int m) { return 0; }
+int SetGraphQueue(int m) { return 0; }
+int GetODE(void) { return s_vb & 1; }
+int IsIdleGPU(int n) { return 0; }
+u_long DrawSyncCallback(void (*f)(void)) { u_long a = (u_long)s_dcb; s_dcb = f; return a; }
+u_long *BreakDraw(void) { return 0; }                       /* nada a interromper: a lista vai inteira de uma vez */
+void ContinueDraw(u_long *a, u_long *b) { if (a) DrawOTag(a); if (b) DrawOTag(b); }
+void DrawOTag2(u_long *p) { DrawOTag(p); }
+void DrawOTagIO(u_long *p) { DrawOTag(p); }
+DRAWENV *GetDrawEnv2(DRAWENV *e) { return GetDrawEnv(e); }
+RECT *GetDrawArea(RECT *r) { *r = s_env.clip; return r; }
+RECT *GetTexWindow(RECT *r) { *r = s_env.tw; return r; }
+void GetDrawOffset(u_short *o) { o[0] = s_env.ofs[0]; o[1] = s_env.ofs[1]; }
+void GetDrawMode(int *dfe, int *dtd, int *tp, RECT *tw) { *dfe = s_env.dfe; *dtd = s_env.dtd; *tp = s_env.tpage; *tw = s_env.tw; }
+int CheckPrim(char *s, u_long *p) { static const u_char T[8] = { 4, 7, 5, 9, 6, 9, 8, 12 }; int c = getcode(p), n = getlen(p); if (c >> 5 != 1 || n & TELA64_ESTADO || n == T[c >> 2 & 7]) return 0; debugf("%s: primitiva %02x com tamanho %d\n", s, c, n); return -1; }
+void DumpOTag(u_long *p) { for (int n = 0; n < 65536; n++) { if (getlen(p)) debugf("%08lx: tamanho %d codigo %02x\n", (unsigned long)p, getlen(p), getcode(p)); if (isendprim(p)) return; p = nextPrim(p); } }
+void DumpDrawEnv(DRAWENV *e) { debugf("clip (%d,%d)-(%d,%d) ofs (%d,%d) tpage %04x dtd %d dfe %d\n", e->clip.x, e->clip.y, e->clip.w, e->clip.h, e->ofs[0], e->ofs[1], e->tpage, e->dtd, e->dfe); }
+void DumpDispEnv(DISPENV *e) { debugf("disp (%d,%d)-(%d,%d) isinter %d isrgb24 %d\n", e->disp.x, e->disp.y, e->disp.w, e->disp.h, e->isinter, e->isrgb24); }
+void DumpTPage(u_short t) { debugf("tpage: (%d,%d,%d,%d)\n", t >> 7 & 3, t >> 5 & 3, (t & 15) << 6, (t & 16) << 4); }
+void DumpClut(u_short c) { debugf("clut: (%d,%d)\n", (c & 63) << 4, c >> 6); }
+int KanjiFntOpen(int x, int y, int w, int h, int dx, int dy, int cx, int cy, int isbg, int n) { return FntOpen(x, y, w, h, isbg, n); }
+u_long *KanjiFntFlush(int id) { return FntFlush(id); }
+void KanjiFntClose(int id) { if (id < 0) FntLoad(0, 0); }
+int KanjiFntPrint(int id, const char *m, ...) {      /* Shift-JIS: numeros, letras e espaco de largura cheia viram os comuns */
+    char b[512], o[512]; int k = 0; va_list v; va_start(v, m); vsnprintf(b, sizeof b, m, v); va_end(v);
+    for (const u_char *p = (const u_char *)b; *p; p++) if ((*p >= 0x81 && *p < 0xA0) || *p >= 0xE0) { int c = p[0] << 8 | p[1]; if (!p[1]) break; p++; o[k++] = c >= 0x824F && c <= 0x8258 ? c - 0x824F + '0' : c >= 0x8260 && c <= 0x8279 ? c - 0x8260 + 'A' : c >= 0x8281 && c <= 0x829A ? c - 0x8281 + 'a' : c == 0x8140 ? ' ' : '?'; } else o[k++] = *p;
+    o[k] = 0; return FntPrint((const char *)(uintptr_t)(id < 0 ? s_fnta : id), "%s", o);
+}
+TIM_IMAGE *Krom2Tim(u_short s, TIM_IMAGE *t) { return 0; }

@@ -8,6 +8,12 @@ uint32_t PadRead(int id);
 void PadStop(void);
 
 int VSync(int m); int VSyncCallback(void (*f)(void)); void pad64_passo(void);     /* pad64_passo: uma vez por quadro */
+void PadInitMtap(uint8_t *a, uint8_t *b), PadInitGun(uint8_t *b, int n), PadEnableGun(uint8_t m), PadRemoveGun(void); unsigned PadEnableCom(unsigned m); int PadInfoComb(int p, int l, int o);
+int InitTAP(char *a, long na, char *b, long nb); void StartTAP(void), StopTAP(void), EnableTAP(void), DisableTAP(void); void InitGUN(char *a, long na, char *b, long nb, char *c, char *d, long n), StopGUN(void), SelectGUN(int c, uint8_t m), RemoveGUN(void); long StartGUN(void);
+int VSyncCallbacks(int c, void (*f)(void)); static inline int CheckCallback(void) { return 0; } static inline void *DMACallback(int d, void (*f)(void)) { return 0; }
+#define getScratchAddr(o) ((unsigned long *)(0x1F800000 + (o) * 4))      /* precisa de ram64_init */
+#define MOUSEleft (1 << 3)
+#define MOUSEright (1 << 2)
 static inline int ResetCallback(void) { return 0; } static inline int StopCallback(void) { return 0; } static inline int RestartCallback(void) { return 0; }
 static inline long SetVideoMode(long m) { return 0; } static inline long GetVideoMode(void) { return 0; }
 #define MODE_NTSC 0

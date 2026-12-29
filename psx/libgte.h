@@ -4,4 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "psyq_gte.h"
+#ifdef KIT_LIBGPU
+#include "psyq_divide.h"
+#endif
 #endif

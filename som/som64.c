@@ -12,6 +12,7 @@ static SomCfg C; static bool s_on, s_mo; static uint32_t s_nk; static float s_mv
 static uint8_t *s_tab; static const uint8_t *s_niv; static int s_nb, s_ns; static wav64_t **s_wav;
 static uint32_t s_ecof, s_ecoq;     /* vozes com eco fixado pelo jogo: quais, e com que valor */
 __attribute__((weak)) void eco64_canal(int ch, bool sim) {}      /* eco64.c */
+__attribute__((weak)) void snd64_passo(int n) {}      /* psyq_som2.c */
 __attribute__((weak)) void eco64_passo(uint32_t us) {}
 __attribute__((weak)) bool som_eco(int m, float e, float d) { return false; }
 __attribute__((weak)) void som_eco_forca(float e, float d) {}
@@ -73,6 +74,7 @@ static void envelope(Voz *p, int n) {
 static void volume(int v) { Voz *p = &s_v[v]; float e = p->env * (C.geral / 32767.0f) * s_mvol, l = p->l * e, r = p->r * e; mixer_ch_set_vol(p->ch, l < -1 ? -1 : ate1(l), r < -1 ? -1 : ate1(r)); }
 
 void som_banco_fecha(int b) { if (b >= 0 && b < SOM_BANCOS && s_bk[b].vh) { free(s_bk[b].vh); s_bk[b].vh = NULL; } }
+bool som_banco_usado(int b) { return b >= 0 && b < SOM_BANCOS && s_bk[b].vh; }
 /* o banco e reconhecido pelo proprio cabecalho: a mesma conta que o vab.py fez */
 int som_banco_abre(int b, const void *vh) {
     const uint8_t *h = vh, *ids = NULL; int nid = 0;
@@ -145,7 +147,11 @@ void som_solta(uint32_t m) { for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1 
 int som_estado(int v) { return v < 0 || v >= SOM_VOZES || !s_v[v].fase ? 0 : s_v[v].fase == 4 ? 3 : 1; }
 void som_queda(uint32_t m, int t) { for (int v = 0; v < SOM_VOZES; v++) if (m >> v & 1) s_v[v].a2 = (s_v[v].a2 & ~31) | (t & 31); }
 void som_mono(bool m) { s_mo = m; }
-void som_mestre(float v) { s_mvol = v; som_musica_vol(s_musv); }
+static float s_mdito = 1; static bool s_mudo; static void mestre(void) { s_mvol = s_mudo ? 0 : s_mdito; som_musica_vol(s_musv); }
+void som_mestre(float v) { s_mdito = v; mestre(); }
+void som_mudo(bool m) { s_mudo = m; mestre(); }
+uint8_t *som_banco_dados(int b) { return som_banco_usado(b) ? s_bk[b].vh : NULL; }
+void som_banco_volume(int b, int v) { if (som_banco_usado(b)) s_bk[b].vol = s_bk[b].vh[24] = v; }
 
 void som_eco_vozes(uint32_t m, bool sim) {
     s_ecof |= m; s_ecoq = sim ? s_ecoq | m : s_ecoq & ~m;
@@ -250,5 +256,5 @@ void som_passo(int n) {
         if (!toca(v)) { som_corta(v); continue; }
         envelope(p, t); if (p->fase == 4 && !p->env) som_corta(v); else volume(v);
     }
-    eco64_passo((uint32_t)((uint64_t)t * 1000000 / 44100)); som_enche();
+    snd64_passo(t / 735); eco64_passo((uint32_t)((uint64_t)t * 1000000 / 44100)); som_enche();
 }

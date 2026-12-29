@@ -5,12 +5,15 @@
 #include "som64.h"
 #include "eco64_plano.h"
 DEFINE_RSP_UCODE(rsp_eco64);
+/* so existe no SDK corrigido por sdk/aplica.sh. Sem ele o som toca igual, so que sem eco */
+extern void mixer_set_send(uint32_t mask, void (*fn)(void *ctx, int nsamples), void *ctx) __attribute__((weak));
 static uint32_t s_id, s_mask, s_resta; static EcoPlano *s_p; static void *s_mem; static int s_modo; static bool s_ligado; static float s_e, s_d;
 static void manda(void *x, int ns) { rspq_write(s_id, 0, ns, PhysicalAddr(s_p)); }
 static void liga(bool sim) { if (sim) mixer_set_send(s_mask, manda, NULL); else if (s_ligado) mixer_set_send(0, NULL, NULL); s_ligado = sim; }
 void eco64_canal(int c, bool sim) { uint32_t m = sim ? s_mask | 1u << c : s_mask & ~(1u << c); if (m != s_mask) { s_mask = m; if (s_ligado) liga(true); } }
 bool som_eco(int modo, float e, float d) {
     if (modo < 0 || modo > 9) return false;
+    if (!mixer_set_send) { static bool foi; if (modo && !foi) { foi = true; debugf("som64: sem eco: rode som/sdk/aplica.sh no SDK\n"); } return !modo; }
     if (modo != s_modo) {
         liga(false); rspq_highpri_sync();
         if (s_mem) { free_uncached(s_mem); s_mem = NULL; }

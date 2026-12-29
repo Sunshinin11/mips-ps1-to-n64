@@ -33,6 +33,7 @@ Cada um funciona sozinho e tem o próprio manual.
 | [`gte/`](gte) | a matemática 3D do PS1 (libgte e macros `gte_*`) |
 | [`malha/`](malha) | modelos 3D desenhados pelo chip gráfico, inclusive personagem com ossos e modelo que muda de forma |
 | [`desenho/`](desenho) | as primitivas 2D e 3D do PS1 (`POLY_*`, `LoadImage`, OT) e o texto de depuração |
+| [bibliotecas](BIBLIOTECAS.md) | o que há e o que falta de cada biblioteca do PS1 (`libgs`, `libpress`, `libmcrd`...) |
 | [tradutor](TRADUTOR.md) | leva código de máquina do PS1 para o N64, sem decompilação |
 
 ## O que é nativo e o que ainda é do PS1
@@ -77,7 +78,8 @@ Cada pasta de [`examples/`](examples) vira uma ROM com `make N64_INST=/caminho/d
 - Testar em N64 real.
 - Baratear os pontos que misturam ossos no `malha`.
 - Modulação entre vozes no `som` e `SetDrawStp` no `desenho`.
-- Eventos, linhas de execução e interrupções do PS1 precisam ser refeitos em cada jogo.
+- Rodar no emulador e no console as bibliotecas novas, até aqui conferidas só no computador ([lista](BIBLIOTECAS.md#conferido)).
+- `libhmd`, PMD e as outras funções listadas em [BIBLIOTECAS.md](BIBLIOTECAS.md).
 
 ---
 
@@ -114,6 +116,7 @@ Each one works on its own and has its own manual.
 | [`gte/`](gte#english) | the PS1's 3D math (libgte and `gte_*` macros) |
 | [`malha/`](malha#english) | 3D models drawn by the graphics chip, including characters with bones and models that change shape |
 | [`desenho/`](desenho#english) | the PS1's 2D and 3D primitives (`POLY_*`, `LoadImage`, OT) and debug text |
+| [libraries](BIBLIOTECAS.md#english) | what exists and what is missing from each PS1 library (`libgs`, `libpress`, `libmcrd`...) |
 | [translator](TRADUTOR.md#english) | brings PS1 machine code to the N64, without a decompilation |
 
 ## What is native and what is still PS1-shaped
@@ -158,4 +161,5 @@ Each folder in [`examples/`](examples) becomes a ROM with `make N64_INST=/path/t
 - Testing on a real N64.
 - Cheaper vertices that blend bones in `malha`.
 - Voice modulation in `som` and `SetDrawStp` in `desenho`.
-- PS1 events, threads and interrupts have to be redone in each game.
+- Running the new libraries on the emulator and the console; so far they were only checked on a computer ([list](BIBLIOTECAS.md#english)).
+- `libhmd`, PMD and the other functions listed in [BIBLIOTECAS.md](BIBLIOTECAS.md#english).

@@ -67,7 +67,7 @@ static inline uint32_t gte64_mfc(int r) {
     case 15: return gte64_troca(0, gte64.d[14]);
     case 1: case 3: case 5: return G64_L(gte64.d[r]);
     case 8: case 9: case 10: case 11: return (int16_t)gte64.d[r];
-    case 28: case 29: { uint32_t o = 0; for (int i = 0; i < 3; i++) { int v = (int16_t)gte64.d[9 + i] >> 7; o |= (uint32_t)(v < 0 ? 0 : v > 31 ? 31 : v) << i * 5; } return o; }
+    case 28: case 29: { uint32_t o = 0; int i; for (i = 0; i < 3; i++) { int v = (int16_t)gte64.d[9 + i] >> 7; o |= (uint32_t)(v < 0 ? 0 : v > 31 ? 31 : v) << i * 5; } return o; }
     default: return gte64.d[r];
     }
 }

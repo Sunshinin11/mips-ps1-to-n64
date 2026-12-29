@@ -4,7 +4,7 @@
 #include "som64.h"
 typedef struct { uint32_t ini, fim, ms; uint8_t arq, can; uint16_t num; } Grav;
 _Static_assert(sizeof(Grav) == 16, "a tabela do arquivo e usada no lugar");
-static const Grav *s_g, *s_t; static int s_n; static char s_p[48]; static float s_v = 1;
+static const Grav *s_g, *s_t; static int s_n; static char s_p[48]; static float s_v = 1, s_mix = 1;
 void xa64_init(const char *p) {
     char b[64]; snprintf(s_p, sizeof s_p, "%s", p); snprintf(b, sizeof b, "%s/xa.tab", p); uint32_t *t = asset_load(b, NULL);
     assertf(t[0] == 0x58415431, "xa64: %s nao foi feita por xa.py", b); s_n = t[1]; s_g = (const Grav *)(t + 2);
@@ -17,11 +17,12 @@ bool xa64_toca(int l, int arq, int can) {
     }
     if (!m) { debugf("xa64: nada no setor %d, arquivo %d, canal %d\n", l, arq, can); xa64_para(); return false; }
     char b[64]; snprintf(b, sizeof b, "%s/%03d.wav64", s_p, m->num); s_t = m;
-    return som_musica(b, (uint32_t)l > m->ini && m->fim > m->ini ? (float)(l - m->ini) / (m->fim - m->ini) * m->ms / 1000 : 0, s_v);
+    return som_musica(b, (uint32_t)l > m->ini && m->fim > m->ini ? (float)(l - m->ini) / (m->fim - m->ini) * m->ms / 1000 : 0, s_v * s_mix);
 }
 void xa64_para(void) { som_musica_para(); s_t = NULL; }
-void xa64_volume(float v) { s_v = v; som_musica_vol(v); }
+void xa64_volume(float v) { s_v = v; som_musica_vol(v * s_mix); }
 int xa64_setor(void) { float t = s_t ? som_musica_tempo() : -1; if (t < 0) return -1; float p = t * 1000 / (s_t->ms ? s_t->ms : 1); return s_t->ini + (int)((s_t->fim - s_t->ini) * (p > 1 ? 1 : p)); }
 /* ganchos do psyq64.c */
 void cd64_toca(int l, int arq, int can) { if (l < 0) xa64_para(); else xa64_toca(l, arq, can); }
 int cd64_setor(void) { return xa64_setor(); }
+void cd64_volume(float e, float d) { s_mix = e > d ? e : d; if (s_mix > 1) s_mix = 1; som_musica_vol(s_v * s_mix); }      /* CdMix e DsMix */

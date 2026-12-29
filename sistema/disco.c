@@ -2,6 +2,7 @@
  * cc -O2 -o disco disco.c
  * uso: disco IMAGEM(.cue .bin .iso) SAIDA.pak [--fora PADRAO]... [--so PADRAO]... [--pasta DIR]
  *   --fora/--so  escolhe arquivos (aceita * e ?). Videos e musicas (setores XA) ficam sempre de fora: precisam virar formato do N64
+ *   --com        entra mesmo sendo video ou musica (o jogo abre o filme com as funcoes St*; ver st64.c)
  *   --pasta      tambem grava os arquivos soltos em DIR, para os conversores */
 #include <sys/stat.h>
 #include "iso.h"
@@ -12,19 +13,19 @@
 #endif
 #define BLOCO 32768
 typedef struct { uint32_t lba, tam, bloco, nome; char n[128]; } Arq;
-static Arq *A; static int nA; static const char *fora[64], *so[64], *pasta; static int nf, ns, xa;
+static Arq *A; static int nA; static const char *fora[64], *so[64], *com[64], *pasta; static int nf, ns, nc, xa;
 static int um(const char **l, int n, const char *s) { for (int i = 0; i < n; i++) if (iso_casa(l[i], s)) return 1; return 0; }
 static void arquivo(const char *n, uint32_t a, uint32_t z) {
     if ((ns && !um(so, ns, n)) || um(fora, nf, n)) return;
     if (iso_fora(a, z)) { printf("  faixa de audio (outra parte do disco), fica de fora: %s\n", n); xa++; return; }
-    if (iso_xa(a, z)) { printf("  XA, fica de fora: %s\n", n); xa++; return; }
+    if (iso_xa(a, z) && !um(com, nc, n)) { printf("  XA, fica de fora: %s\n", n); xa++; return; }
     A = realloc(A, (nA + 1) * sizeof *A); A[nA] = (Arq){ a, z, 0, 0, "" }; strcpy(A[nA++].n, n);
 }
 static int ordem(const void *a, const void *b) { const Arq *x = a, *y = b; return x->lba < y->lba ? -1 : x->lba > y->lba ? 1 : x->tam < y->tam ? -1 : x->tam > y->tam; }
 static void w32(FILE *f, uint32_t v) { uint8_t b[4] = { v >> 24, v >> 16, v >> 8, v }; fwrite(b, 1, 4, f); }
 int main(int c, char **v) {
-    if (c < 3) { fprintf(stderr, "uso: disco IMAGEM SAIDA.pak [--fora PADRAO] [--so PADRAO] [--pasta DIR]\n"); return 1; }
-    for (int i = 3; i < c - 1; i += 2) if (!strcmp(v[i], "--fora") && nf < 64) fora[nf++] = v[i + 1]; else if (!strcmp(v[i], "--so") && ns < 64) so[ns++] = v[i + 1]; else if (!strcmp(v[i], "--pasta")) pasta = v[i + 1]; else morre("opcao desconhecida:", v[i]);
+    if (c < 3) { fprintf(stderr, "uso: disco IMAGEM SAIDA.pak [--fora PADRAO] [--so PADRAO] [--com PADRAO] [--pasta DIR]\n"); return 1; }
+    for (int i = 3; i < c - 1; i += 2) if (!strcmp(v[i], "--fora") && nf < 64) fora[nf++] = v[i + 1]; else if (!strcmp(v[i], "--com") && nc < 64) com[nc++] = v[i + 1]; else if (!strcmp(v[i], "--so") && ns < 64) so[ns++] = v[i + 1]; else if (!strcmp(v[i], "--pasta")) pasta = v[i + 1]; else morre("opcao desconhecida:", v[i]);
     static uint8_t b[BLOCO + 2048]; iso_abre(v[1], arquivo); if (!nA) morre("nenhum arquivo escolhido em", v[1]);
     qsort(A, nA, sizeof *A, ordem); uint32_t nb = 0, nn = 0;
     for (int i = 0; i < nA; i++) { A[i].bloco = nb; nb += (A[i].tam + BLOCO - 1) / BLOCO; A[i].nome = nn; nn += strlen(A[i].n) + 1; }

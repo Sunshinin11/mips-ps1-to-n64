@@ -16,6 +16,7 @@ typedef struct {
 void som_init(const SomCfg *c);
 void som_enche(void);                   /* completa a fila de som. Chame em toda espera e no meio dos quadros longos */
 void som_passo(int quadros);            /* uma vez por quadro do jogo: quantas telas de 1/60 s passaram; 0 = usa o relogio */
+bool som_banco_usado(int banco); uint8_t *som_banco_dados(int banco); void som_banco_volume(int banco, int vol); void som_mudo(bool m);
 int  som_banco_abre(int banco, const void *vh);         /* vh: o cabecalho VAB original (pBAV) que o jogo ja carrega */
 void som_banco_fecha(int banco);
 int  som_toca(int voz, int banco, int prog, int tom, int nota, int fino, int esq, int dir);     /* volumes 0..127; -1 se nao existe */

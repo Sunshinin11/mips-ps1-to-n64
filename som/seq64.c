@@ -3,7 +3,7 @@
 #include <string.h>
 #include "som64.h"
 #include "seq64.h"
-typedef struct { const uint8_t *ini, *p, *volta, *fim; int res, banco, vezes, resta, laco; int falta; float passo, passo0, resto, ritmo, ve, vd, alvo, taxa; uint8_t estado, canal, nrpn, nlsb, nq, rpn[2], rq, prog[16], vol[16], pan[16]; bool usado, toca, pausa, lendo, preso, pula; } Seq;
+typedef struct { const uint8_t *ini, *p, *volta, *fim; int res, banco, vezes, resta, laco; int falta; float passo, passo0, resto, ritmo, ve, vd, alvo, taxa; uint8_t estado, canal, nrpn, nlsb, nq, rpn[2], rq, prog[16], vol[16], pan[16]; bool usado, toca, pausa, lendo, preso, pula; uint16_t mudos; int8_t prox; float pa, pt; const uint8_t *corte; } Seq;
 typedef struct { int8_t s; uint8_t canal, prog, tom, nota, vel, pan, prior; int8_t banco; bool presa; uint32_t idade; } SVoz;
 static Seq S[SEQ_MAX]; static SVoz V[SOM_VOZES]; static uint32_t s_quais = 0xFFFFFF, s_idade; static bool s_pedal, s_ini; static void (*s_marca)(int, int);
 static int b16(const uint8_t *p) { return p[0] << 8 | p[1]; }
@@ -16,7 +16,7 @@ static int abre(const uint8_t *res, const uint8_t *dados, const uint8_t *fim, in
     if (!s_ini) { s_ini = true; for (int i = 0; i < SOM_VOZES; i++) V[i].s = -1; }
     for (int i = 0; i < SEQ_MAX; i++) if (!S[i].usado) {
         Seq *q = &S[i]; memset(q, 0, sizeof *q); int t = res[2] << 16 | res[3] << 8 | res[4]; q->res = b16(res); if (!q->res || !t) return -1;
-        q->passo0 = q->passo = andamento(q->res, t, true); q->ini = dados; q->fim = fim; q->banco = banco; q->ritmo = 1; q->ve = q->vd = 127; q->usado = true;
+        q->passo0 = q->passo = andamento(q->res, t, true); q->ini = dados; q->fim = fim; q->banco = banco; q->ritmo = 1; q->ve = q->vd = 127; q->usado = true; q->prox = -1;
         for (int c = 0; c < 16; c++) q->prog[c] = c, q->vol[c] = 127, q->pan[c] = 64;
         return i;
     }
@@ -31,7 +31,7 @@ static bool da(const SVoz *v, int s, int banco, int prog) { return v->s == s && 
 static void solta(int i) { if (s_pedal) som_queda(1u << i, 31); som_solta(1u << i); V[i].presa = false; }
 static void cala(int s) { for (int i = 0; i < SOM_VOZES; i++) if (V[i].s == s) { if (V[i].presa) solta(i); V[i].s = -1; } }
 void seq_fecha(int s) { if (s < 0 || s >= SEQ_MAX) return; cala(s); S[s].usado = S[s].toca = false; }
-void seq_toca(int s, int n) { if (s < 0 || s >= SEQ_MAX || !S[s].usado) return; cala(s); Seq *q = &S[s]; q->vezes = n; q->resta = n; q->passo = q->passo0; q->resto = 0; q->toca = true; q->pausa = false; inicio(q); }
+void seq_toca(int s, int n) { if (s < 0 || s >= SEQ_MAX || !S[s].usado) return; cala(s); Seq *q = &S[s]; q->vezes = n; q->resta = n; q->passo = q->passo0; q->resto = 0; q->toca = true; q->pausa = false; q->pt = 0; q->corte = NULL; inicio(q); }
 void seq_para(int s) { if (s < 0 || s >= SEQ_MAX) return; S[s].toca = false; cala(s); }
 void seq_pausa(int s, bool sim) { if (s < 0 || s >= SEQ_MAX) return; S[s].pausa = sim; if (sim) cala(s); }
 bool seq_tocando(int s) { return s >= 0 && s < SEQ_MAX && S[s].toca && !S[s].pausa; }
@@ -52,7 +52,7 @@ static int escolhe(int prior) {
 }
 static void volume(const Seq *q, int i, int c) { const SVoz *v = &V[i]; som_ajusta(i, v->banco, v->prog, v->tom, (float)(v->vel * q->vol[c] / 127), q->pan[c], q->ve / 127, q->vd / 127); }
 static void nota(int s, int n, int vel) {
-    Seq *q = &S[s]; int c = q->canal, pr = q->prog[c];
+    Seq *q = &S[s]; int c = q->canal, pr = q->prog[c]; if (vel && q->mudos >> c & 1) return;
     if (!vel) { for (int i = 0; i < SOM_VOZES; i++) if (V[i].presa && V[i].nota == n && da(&V[i], s, q->banco, pr)) solta(i); return; }
     for (int t = 0; t < 16; t++) {
         const uint8_t *d = som_tom_dados(q->banco, pr, t); if (!d) break; if (n < d[6] || n > d[7]) continue;
@@ -123,8 +123,10 @@ static void controle(int s, int n, int v) {
     case 121: s_pedal = false; q->prog[c] = c; q->vol[c] = 127; q->pan[c] = 64; break;
     }
 }
+/* fim da musica: se o jogo ligou outra a ela, comeca a outra */
+static void acaba(int s) { Seq *q = &S[s]; int n = q->prox; q->toca = false; cala(s); if (n >= 0 && S[n].usado) seq_toca(n, S[n].vezes); }
 static void evento(int s) {
-    Seq *q = &S[s]; if (q->p >= q->fim) { q->toca = false; return; }
+    Seq *q = &S[s]; if (q->p >= q->fim || (q->corte && q->p >= q->corte)) { acaba(s); return; }
     int b = *q->p; if (b & 128) { q->p++; if (b < 0xF0) q->canal = b & 15; q->estado = b & 0xF0; }
     int a = *q->p++, v; bool antes = false;
     switch (q->estado) {
@@ -136,7 +138,7 @@ static void evento(int s) {
     case 0xE0: dobra(s, *q->p++); break;                                    /* so a metade alta conta, e so nas notas que ja soam */
     case 0xF0:
         if (a == 0x51) { int t = q->p[0] << 16 | q->p[1] << 8 | q->p[2]; q->p += 3; if (t) q->passo = andamento(q->res, t, false);        /* no meio da musica a libsnd corta em vez de arredondar */ }
-        else if (a == 0x2F) { if (!q->vezes || --q->resta > 0) { int f = q->falta; inicio(q); q->falta += f; } else { q->toca = false; cala(s); } return; }
+        else if (a == 0x2F) { if (!q->vezes || --q->resta > 0) { int f = q->falta; inicio(q); q->falta += f; } else acaba(s); return; }
         break;
     default: q->toca = false; return;                                       /* arquivo estragado */
     }
@@ -147,7 +149,18 @@ void seq_passo(int n) {
     for (int s = 0; s < SEQ_MAX; s++) {
         Seq *q = &S[s]; if (!q->toca || q->pausa) continue;
         if (q->taxa) { float d = q->taxa * n / 60, m = (q->ve > q->vd ? q->ve : q->vd) + d; if (d > 0 ? m >= q->alvo : m <= q->alvo) seq_volume(s, q->alvo, q->alvo); else { q->ve += d; q->vd += d; if (q->ve < 0) q->ve = 0; if (q->vd < 0) q->vd = 0; refaz(s); } }
+        if (q->pt) { q->passo += q->pt * n; if (q->pt > 0 ? q->passo >= q->pa : q->passo <= q->pa) q->passo = q->pa, q->pt = 0; }
         float a = n * q->passo * q->ritmo + q->resto; int k = (int)a; q->resto = a - k; q->falta -= k;
         for (int k = 0; q->toca && q->falta <= 0 && k < 4096; k++) evento(s);        /* o limite so pega um laco vazio */
     }
 }
+/* ---- o que so a libsnd completa usa */
+#define BOM(s) ((s) >= 0 && (s) < SEQ_MAX && S[s].usado)
+void seq_andamento(int s, int bpm, float seg) { if (!BOM(s) || bpm <= 0) return; Seq *q = &S[s]; q->pa = andamento(q->res, 60000000 / bpm, true); if (seg <= 0) q->passo = q->pa, q->pt = 0; else q->pt = (q->pa - q->passo) / (seg * 60); }
+void seq_vezes(int s, int n) { if (BOM(s)) S[s].vezes = S[s].resta = n; }
+void seq_depois(int s, int outra) { if (BOM(s)) S[s].prox = outra; }
+void seq_mudos(int s, uint16_t m) { if (BOM(s)) S[s].mudos = m; }
+uint16_t seq_quais_mudos(int s) { return BOM(s) ? S[s].mudos : 0; }
+const void *seq_ponto(int s) { return BOM(s) ? S[s].p : NULL; }
+void seq_vai(int s, const void *p, const void *ate) { if (!BOM(s)) return; cala(s); S[s].p = p; S[s].falta = 0; S[s].corte = ate; }
+void seq_le_volume(int s, int *e, int *d) { *e = BOM(s) ? S[s].ve : 0; *d = BOM(s) ? S[s].vd : 0; }
