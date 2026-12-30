@@ -37,6 +37,8 @@ void ps1aot_pilha_init(void) {                   /* a entrada geral de excecoes 
     enable_interrupts();
 }
 __attribute__((weak)) void ps1aot_gira(void) {}
+uint32_t ps1aot_solta[1];                                /* 1: a parada de proposito em que o jogo caiu volta a quem a chamou (ps1aot.py, gira) */
+__attribute__((weak)) void ps1aot_aviso(uint32_t *rascunho) {}
 __attribute__((weak)) uint32_t ps1aot_aparelho(uint32_t *r, uint32_t pc, uint32_t causa) { assertf(0, "o jogo fala direto com o aparelho em %08lx; ligue o modulo ponte", pc); return pc; }
 
 void ps1aot_load(uint32_t dst, const void *src, uint32_t size) {
@@ -54,4 +56,13 @@ uint32_t ps1aot_call(uint32_t address, uint32_t sp, uint32_t a0, uint32_t a1, ui
     r[4] = a0; r[5] = a1; r[6] = a2; r[7] = a3; r[29] = sp;
     ps1aot_asm_call(&ps1aot_cpu, (const void *)ps1_r32(address));
     return r[2];
+}
+
+extern char ps1aot_int_volta[], ps1aot_thunk_native[], ps1aot_rt_fim[], ps1aot_giro[], ps1aot_giro_fim[], ps1aot_io[], ps1aot_io_fim[]; extern uint32_t ps1aot_int_g[]; extern volatile uint32_t ps1aot_tarde[];
+bool ps1aot_pede_aviso(void) {
+    if (C0_EPC() != (uint32_t)ps1aot_int_volta) return false;                          /* a interrupcao nao pegou o jogo */
+    uint32_t p = ps1aot_int_g[1];
+    #define ENTRE(a, b) (p - (uint32_t)(a) < (uint32_t)((b) - (a)))
+    if (ENTRE(ps1aot_thunk_native, ps1aot_rt_fim) || ENTRE(ps1aot_giro, ps1aot_giro_fim) || ENTRE(ps1aot_io, ps1aot_io_fim)) return false;
+    ps1aot_tarde[0] = 1; return true;
 }

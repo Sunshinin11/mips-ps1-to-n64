@@ -2,6 +2,7 @@
  * cc -O2 -o disco disco.c
  * uso: disco IMAGEM(.cue .bin .iso) PASTA [--fora PADRAO]... [--so PADRAO]... [--com PADRAO]...
  *   --fora/--so  escolhe arquivos (aceita * e ?). Videos e musicas (setores XA) ficam sempre de fora: so o nome e o setor vao na tabela
+ * O indice do disco e as pastas, que ficam entre os arquivos, vao para a pasta INDICE: ha jogo que os le por conta propria.
  *   --com        entra mesmo sendo video ou musica (o jogo abre o filme com as funcoes St*; ver st64.c)
  * Nada e comprimido, juntado ou cortado. Para tirar um arquivo da ROM, apague-o da PASTA: a tabela pode ficar como esta. */
 #include <sys/stat.h>
@@ -31,6 +32,14 @@ int main(int c, char **v) {
     for (int i = 3; i < c - 1; i += 2) if (!strcmp(v[i], "--fora") && nf < 64) fora[nf++] = v[i + 1]; else if (!strcmp(v[i], "--com") && nc < 64) com[nc++] = v[i + 1]; else if (!strcmp(v[i], "--so") && ns < 64) so[ns++] = v[i + 1]; else morre("opcao desconhecida:", v[i]);
     iso_abre(v[1], arquivo); if (!nA) morre("nenhum arquivo escolhido em", v[1]);
     qsort(A, nA, sizeof *A, ordem); uint64_t t = 0; int n = 0; uint8_t b[2048];
+    /* o que esta entre os arquivos: o indice do disco e as pastas. Ha jogo que le o indice por conta propria, sem a biblioteca da Sony. Cada trecho com algum dado vira um arquivo em INDICE */
+    if (!ns) {
+        int k = nA; uint32_t s = 16; for (int i = 0; i < k; i++) {
+            uint32_t q = 0, l = s, m = iso_fim(), z = A[i].lba < m ? A[i].lba : m; for (; l < z; l++) { int cheio = 0; iso_setor(l, b); for (int j = 0; j < 2048; j++) cheio |= b[j]; if (cheio && !q) q = l; if (q && (!cheio || l + 1 == z)) { char m[32]; snprintf(m, sizeof m, "INDICE/%06u.BIN", q); A = realloc(A, (nA + 1) * sizeof *A); A[nA] = (Arq){ q, (l + !!cheio - q) * 2048, "", 0 }; strcpy(A[nA++].n, m); q = 0; } }
+            uint32_t f = A[i].lba + (A[i].tam + 2047) / 2048; if (f > s) s = f;
+        }
+        qsort(A, nA, sizeof *A, ordem);
+    }
     for (int i = 0; i < nA; i++) if (!A[i].so_nome) {
         FILE *p = cria(v[2], A[i].n); n++; t += A[i].tam;
         for (uint32_t f = 0; f < A[i].tam; f += 2048) { iso_setor(A[i].lba + f / 2048, b); uint32_t m = A[i].tam - f < 2048 ? A[i].tam - f : 2048; if (fwrite(b, 1, m, p) != m) morre("disco cheio?", A[i].n); }

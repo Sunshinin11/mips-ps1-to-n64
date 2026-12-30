@@ -11,7 +11,7 @@ typedef struct {
     const char *som, *xa;           /* saidas de som/vab.py e dados/xa.py; NULL = nao ha */
     const char *cartao;             /* codigo de 4 letras do save */
     const char *exe;                /* nome do executavel dentro do disco; NULL = o do JSON */
-    int setores;                    /* setores entregues por quadro a quem le em CdReadyCallback; 0 = 3, o ritmo do PS1 em velocidade dupla */
+    int setores;                    /* setores entregues por quadro a quem le em CdReadyCallback; 0 = pelo relogio, na velocidade do leitor do PS1. Um numero maior carrega mais depressa, mas o jogo pode contar com a velocidade certa nos filmes */
 } PonteCfg;
 void ponte_init(const PonteCfg *c);
 void ponte_roda(void);                                                  /* carrega o executavel, liga o codigo e entra nele */

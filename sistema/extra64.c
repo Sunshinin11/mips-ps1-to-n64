@@ -36,7 +36,7 @@ int McxCardType(int p) { s_mc = 19; return 1; }
 int McGuiSave(McGuiEnv *e) { return cartao_grava(0, e->cards.file, e->cards.dataAddr, e->cards.dataBytes); }
 int McGuiLoad(McGuiEnv *e) { int r = cartao_le(0, e->cards.file, e->cards.dataAddr, e->cards.dataBytes); return r < 0 ? r : 0; }
 int McGuiSetExternalFont(McGuiEnv *e, int m) { return 0; }
-/* multitap: a porta 1 leva os quatro controles do N64; a 2, so o segundo */
+/* multitap: com controle 3 ou 4 ligado, a porta 1 leva os quatro do N64; a 2, so o segundo */
 static uint8_t *s_tap[2]; static bool s_on;
 void PadInitMtap(uint8_t *a, uint8_t *b) { s_tap[0] = a; s_tap[1] = b; ctl_init(); }
 int InitTAP(char *a, long na, char *b, long nb) { PadInitMtap((uint8_t *)a, (uint8_t *)b); return 1; }
@@ -44,7 +44,9 @@ void StartTAP(void) { s_on = true; } void StopTAP(void) { s_on = false; } void E
 void tap64_liga(bool s) { s_on = s; }
 void tap64_passo(void) {
     if (!s_on) return;
-    if (s_tap[0]) { uint8_t *o = s_tap[0]; o[0] = 0; o[1] = 0x80; for (int i = 0; i < 4; i++) { uint8_t b[8]; ctl_pacote(i, b); memcpy(o + 2 + i * 8, b, 8); } }
+    uint8_t t[8]; bool tem = false; for (int i = 2; i < 4; i++) { ctl_pacote(i, t); tem |= !t[0]; }
+    if (s_tap[0] && !tem) { ctl_pacote(0, t); memcpy(s_tap[0], t, 8); }      /* sem os controles 3 e 4 nao ha multitap: a mesma funcao da Sony entrega o controle comum, e ha jogo que so entende esse */
+    else if (s_tap[0]) { uint8_t *o = s_tap[0]; o[0] = 0; o[1] = 0x80; for (int i = 0; i < 4; i++) { uint8_t b[8]; ctl_pacote(i, b); memcpy(o + 2 + i * 8, b, 8); } }
     if (s_tap[1]) { uint8_t b[8]; ctl_pacote(1, b); memcpy(s_tap[1], b, 8); }
 }
 /* pistola */

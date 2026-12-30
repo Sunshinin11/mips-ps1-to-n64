@@ -96,13 +96,18 @@ static uint32_t salto(uint32_t *r, uint32_t pc, uint32_t i) {
     switch (op) { case 0: if ((i & 63) == 9) r[i >> 11 & 31] = n; return (i & 63) == 8 || (i & 63) == 9 ? s : n; case 1: { bool v = k & 1 ? s >= 0 : s < 0; if (k & 16) r[31] = n; return v ? d : n; }
     case 3: r[31] = n; case 2: return (pc + 4 & 0xF0000000) | (i & 0x3FFFFFF) << 2; case 4: return s == t ? d : n; case 5: return s != t ? d : n; case 6: return s <= 0 ? d : n; case 7: return s > 0 ? d : n; } return n;
 }
-void ponte_liga_ja(void);
+void ponte_liga(void);
 uint32_t ps1aot_aparelho(uint32_t *r, uint32_t pc, uint32_t causa) {
     bool at = causa >> 31; uint32_t i = *(uint32_t *)(pc + (at ? 4 : 0)), base = r[i >> 21 & 31]; int op = i >> 26, rt = i >> 16 & 31; uint32_t v = r[rt];
     uint32_t vai = at ? salto(r, pc, *(uint32_t *)pc) : pc + 4, a = base + (int16_t)i; int z = (op & 3) == 3 ? 4 : (op & 3) == 1 ? 2 : 1; uint32_t o = (z == 4 ? a : z == 2 ? a ^ 2 : a ^ 3) & 0xFFF;
-    if (i == 0xAC201FF0 && !at) { ponte_liga_ja(); return vai; }                     /* chamada para um modulo que acabou de ser aberto na memoria (Aot.ligado) */
+    if (i == 0xAC201FF0 && !at) { ponte_liga(); return vai; }                     /* chamada para um modulo que acabou de ser aberto na memoria (Aot.ligado) */
+    if (a - 0x80000000u < 0x200000u && !(a & (z - 1))) {                             /* RAM do jogo: o endereco so tinha dado a volta em 32 bits. O codigo ja trocou a posicao dos bytes */
+        switch (op) { case 0x23: v = *(uint32_t *)a; break; case 0x20: v = (int8_t)*(uint8_t *)a; break; case 0x24: v = *(uint8_t *)a; break; case 0x21: v = (int16_t)*(uint16_t *)a; break; case 0x25: v = *(uint16_t *)a; break;
+            case 0x2B: *(uint32_t *)a = v; return vai; case 0x29: *(uint16_t *)a = v; return vai; case 0x28: *(uint8_t *)a = v; return vai; default: assertf(0, "ponte: acesso que nao sei fazer: %08lx em %08lx", (unsigned long)i, (unsigned long)pc); }
+        if (rt) r[rt] = v; return vai;
+    }
     if (op == 0x23 || op == 0x20 || op == 0x21 || op == 0x24 || op == 0x25) { uint32_t w = le(o, z); if (z == 2) w = op & 4 ? w & 0xFFFF : (uint32_t)(int16_t)w; if (z == 1) w = op & 4 ? w & 255 : (uint32_t)(int8_t)w; if (rt) r[rt] = w; }
     else if (op == 0x2B || op == 0x28 || op == 0x29) escreve(o, z == 4 ? v : z == 2 ? v & 0xFFFF : v & 255, z);
-    else assertf(0, "ponte: acesso ao aparelho que nao sei fazer: %08lx em %08lx", (unsigned long)i, (unsigned long)pc);
+    else assertf(0, "ponte: acesso que nao sei fazer: %08lx em %08lx, endereco %08lx, $sp %08lx", (unsigned long)i, (unsigned long)pc, (unsigned long)a, (unsigned long)r[29]);
     r[0] = 0; return vai;
 }

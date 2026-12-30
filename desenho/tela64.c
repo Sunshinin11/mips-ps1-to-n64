@@ -250,6 +250,7 @@ static void list_submit(void) {
     s_wstart = s_w;
 }
 /* trecho em que os poligonos vao direto ao RSP (rsp_poli64.S), sem passar por esta lista. room() e list_flush() saem dele */
+static bool s_forte; static int s_fraco;      /* o RSP esta na conta de dois passos, que clareia a textura ate 1,5 vez; ha quantos poligonos ninguem pede */
 static bool s_inrsp; static void rsp_sai(void);
 /* textura regravada no meio do quadro: o que ja foi desenhado com ela precisa sair antes (e o quadro nao pode ser repetido) */
 static void list_flush(void) { if (s_w) { if (s_inrsp) rsp_sai(); list_submit(); } }
@@ -487,7 +488,7 @@ static Area s_area[2]; static int s_na, s_da, s_dn = -1; static bool s_aberto, s
 static int area_de(int x, int y, int w, int h) { for (int i = 0; i < s_na; i++) { Area *a = &s_area[i]; if (x >= a->x && y >= a->y && x + w <= a->x + a->w && y < a->y + a->h) return i; } return -1; }
 static COLD bool tex_tela(int hx, int y, int w, int h, int line) {
     const void *a = NULL; int larg = 0, ar = area_de(hx, y, w, h);
-    if (ar >= 0) { Area *q = &s_area[ar]; surface_t *f = ar == s_da ? s_fb : q->fb; if (!f || f->width != q->w) return false; a = f->buffer; larg = q->w; hx -= q->x; y -= q->y; if (y + h > q->h) h = q->h - y; }
+    if (ar >= 0) { Area *q = &s_area[ar]; surface_t *f = ar == s_da ? s_fb : q->fb; if (!f || f->stride / 2 != q->w) return false; a = f->buffer; larg = q->w; hx -= q->x; y -= q->y; if (y + h > q->h) h = q->h - y; }
     else {
         int c0 = hx >> CB, c1 = (hx + w - 1) >> CB;      /* a ultima area conferida fica guardada: ler a tabela inteira a cada figura custa caro */
         if (!(c0 >= s_rok[0] && c1 <= s_rok[1] && y >= s_rok[2] && y + h <= s_rok[3] && s_rok[0] >= 0)) {
@@ -909,7 +910,7 @@ static FIGURA void ret_tex(int x, int y, int w, int h, int u, int v, int su, int
 typedef struct { int p, q, a, n, s; } Peda;                 /* pontos [p, q), menor texel, quantos, coordenada (1/32) no primeiro ponto */
 static inline Peda pedaco(int u0, int du, int m, int i, int max) {
     #define TX(k) ((u0 * 2 * m + 2 * du * (k) + m) / (2 * m))
-    int d = du < 0 ? -du : du, j = i + 1 + (max - 2) * m / d; if (j > m) j = m; if (j <= i) j = i + 1;
+    int d = du < 0 ? -du : du, j = d < max ? m : i + 1 + (max - 2) * m / d; if (j > m) j = m; if (j <= i) j = i + 1;      /* a figura inteira cabe: um pedaco so */
     int a = TX(i), b = TX(j - 1); if (a > b) { int t = a; a = b; b = t; }
     return (Peda){ i, j, a, b - a + 1, (u0 * 2 * m + 2 * du * i + m) * 16 / m - a * 32 };
 }
@@ -1004,12 +1005,16 @@ static uint32_t s_ovl; enum { P_DESL = 0, P_F4 = 3, P_RESYNC = 4, P_FIM = 6, P_F
 static struct { uint32_t tp; uint16_t *pal; int u0, v0, u1, v1; } s_t8;      /* textura de 8 bits presa no RSP */
 static int s_rliso, s_rofx, s_rofy; static uint32_t s_rstamp;
 static COLD void rsp_entra(void) {
+    s_forte = false;
     list_submit(); s_inrsp = true;
     rdpq_set_scissor(s_scx0, s_scy0, s_scx1, s_scy1);                        /* a troca de modo do rdpq repoe a janela que ele conhece */
     rdpq_set_other_modes_raw(s_som[B_OPAQUE][1]); rdpq_set_combiner_raw(s_cc[K_TEXSHADE]);
     rdpq_set_tile(TILE6, FMT_RGBA16, 0, 32, NULL); rdpq_set_tile(TILE0, FMT_CI4, 0, 32, NULL); rdpq_set_tile_size(TILE0, 0, 0, 256, 256);
     rspq_write(s_ovl, P_RESYNC, 1, PhysicalAddr(s_palmem), PhysicalAddr(texmem), 0);
     s_rofx = 0x7FFF; s_t8.pal = NULL; s_rliso = 0; s_rstamp = s_texstamp;
+}
+static COLD void rsp_forte(bool f) {
+    s_forte = f; s_fraco = 0; s_rliso = 0; rdpq_set_other_modes_raw(s_som[f ? B_DUPLO : B_OPAQUE][1]); rdpq_set_combiner_raw(s_cc[f ? K_LUZ15 : K_TEXSHADE]); if (f) rdpq_set_prim_color(RGBA32(0x80, 0x80, 0x80, 0x80));
 }
 static COLD void rsp_sai(void) {
     s_inrsp = false; rspq_write(s_ovl, P_FIM);
@@ -1074,14 +1079,20 @@ static COLD void tex8_prende(uint16_t *p8, int tp, int u0, int v0, int u1, int v
 static COLD const uint32_t *pac_copia(const uint32_t *s) { uint32_t *d = (uint32_t *)arena_alloc(52); memcpy(d, s, 52); return d; }
 /* o caminho de quase todo poligono: confere luz, textura e paleta e manda quatro palavras. false = tem mistura, luz acima de 128, janela...: segue em poli() */
 static QUENTE bool rapido(const uint32_t *s) {
-    uint32_t w0 = s[0], c = w0 >> 24, g = c >> 4 & 1, q = c >> 3 & 1, tx = c >> 2 & 1, semi = c >> 1 & 1, raw = c & 1; const uint32_t *p = s + 1;
+    uint32_t w0 = s[0], c = w0 >> 24, g = c >> 4 & 1, q = c >> 3 & 1, tx = c >> 2 & 1, semi = c >> 1 & 1, raw = c & tx; const uint32_t *p = s + 1;      /* sem textura o bit "sem luz" nao quer dizer nada */
     if (__builtin_expect(!s_ovl || s_soma || s_alvo || s_jan, 0)) return false;
     uint32_t fl = q | g << 1 | tx << 2 | raw << 3, pk = 0, lim = 0;
     if (tx) {
         uint32_t st = 2 + g, t0 = p[1], t1 = p[1 + st], t2 = p[1 + 2 * st], t3 = q ? p[1 + 3 * st] : t2; int tp = t1 >> 16 & 0x9FF, d8 = tp >> 7 & 3; tp = s_tpage = (s_tpage & 0x600) | tp;
         if (d8 > 1 || (semi && (tp & 0x60))) return false;
         #define FORTE(v) (((v) & (((v) & 0x7F7F7F) + 0x7F7F7F)) & 0x808080)      /* algum canal acima de 128 */
-        if (!raw) { uint32_t m = FORTE(w0); if (g) { uint32_t a = p[2], b = p[5]; m |= FORTE(a) | FORTE(b); if (q) { a = p[8]; m |= FORTE(a); } } if (m) return false; }
+        if (!raw) { uint32_t m = FORTE(w0); if (g) { uint32_t a = p[2], b = p[5]; m |= FORTE(a) | FORTE(b); if (q) { a = p[8]; m |= FORTE(a); } }
+            if (__builtin_expect(m, 0)) {                                         /* ate 192 a conta de dois passos da; acima disso, poli() clareia a paleta */
+                #define DEMAIS(v) (((v) & (((v) & 0x7F7F7F) + 0x3F3F3F)) & 0x808080)
+                uint32_t d = DEMAIS(w0); if (g) { uint32_t a = p[2], b = p[5]; d |= DEMAIS(a) | DEMAIS(b); if (q) { a = p[8]; d |= DEMAIS(a); } } if (d) return false;
+                fl |= 32;
+            }
+        }
         if (q && (!g || raw)) {                                                   /* retangulo deitado do tamanho da figura: sai mais barato como retangulo do RDP */
             uint32_t a = p[0], b = p[st], d = p[2 * st], e = p[3 * st];
             if (!((a ^ d) & 0xFFFF) && !((b ^ e) & 0xFFFF) && !((a ^ b) >> 16) && !((d ^ e) >> 16) && !((t0 ^ t2) & 255) && !((t1 ^ t3) & 255) && !((t0 ^ t1) & 0xFF00) && !((t2 ^ t3) & 0xFF00)) {
@@ -1098,12 +1109,16 @@ static QUENTE bool rapido(const uint32_t *s) {
         Ficha *fi = &s_fic[(fk ^ fk >> 5 ^ fk >> 11 ^ fk >> 17) & (NFIC - 1)]; if (fi->k == fk) { tem = cm; for (int r = v0 >> 4; r <= v1 >> 4; r++) tem &= fi->cel[r]; }
         if (__builtin_expect(tem != cm, 0) && !(fi = ficha_poe(fi, fk, d8, tp, u0, v0, u1, v1))) return false;
         if (semi && fi->stp) return false;
-        rsp_pronto(); if (s_rliso) { rdpq_set_combiner_raw(s_cc[K_TEXSHADE]); s_rliso = 0; }
+        rsp_pronto();
+        if (__builtin_expect(fl & 32, 0)) { if (!s_forte) rsp_forte(true); s_fraco = 0; } else if (__builtin_expect(s_forte, 0) && ++s_fraco > 48) rsp_forte(false);
+        if (s_rliso) { rdpq_set_combiner_raw(s_cc[s_forte ? K_LUZ15 : K_TEXSHADE]); s_rliso = 0; }
+        fl = (fl & 15) | s_forte << 4;
         if (__builtin_expect(s_rstamp != s_texstamp, 0)) { s_rstamp = s_texstamp; s_t8.pal = NULL; rspq_write(s_ovl, P_RESYNC, 0, PhysicalAddr(s_palmem), PhysicalAddr(texmem), 0); }
         pk = (tp & 0x19F) << 16 | fi->key; lim = (uint32_t)u0 << 24 | v0 << 16 | uw << 8 | vh;
         if (d8) { pk |= 0x80000000u; if (s_t8.pal != fi->p8 || s_t8.tp != (uint32_t)tp || u0 < s_t8.u0 || v0 < s_t8.v0 || u1 > s_t8.u1 || v1 > s_t8.v1) tex8_prende(fi->p8, tp, u0, v0, u1, v1); } else s_t8.pal = NULL;
     } else {
-        if (semi || (q && !g)) return false;
+        if (semi) return false;
+        if (q && !g) { uint32_t a = p[0], b = p[1], d = p[2], e = p[3]; if ((!((a ^ d) & 0xFFFF) && !((b ^ e) & 0xFFFF) && !((a ^ b) >> 16) && !((d ^ e) >> 16)) || (!((a ^ b) & 0xFFFF) && !((d ^ e) & 0xFFFF) && !((a ^ d) >> 16) && !((b ^ e) >> 16))) return false; }      /* retangulo: o RDP pinta mais rapido no modo dele */
         rsp_pronto(); if (!s_rliso) { rdpq_set_combiner_raw(s_cc[K_SHADE]); s_rliso = 1; }
     }
     uint32_t a = (uint32_t)s & ~15u, z = (uint32_t)s + 52; do __asm__ volatile("cache 0x19, 0(%0)" :: "r"(a)); while ((a += 16) < z);       /* o que o jogo acabou de escrever pode estar so no cache */
@@ -1306,6 +1321,8 @@ static int area_nova(const Ret *r) {                                            
 #if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
 static bool s_pac_voa; static void pac_espera(void);
 #endif
+/* no modo de 368 pontos os jogos pedem 384 de largura, mas a TV do PS1 so mostra 366 deles: o resto guarda sobra. A saida de video le a largura daqui */
+static int visivel(int w) { return w > 366 && w <= 400 ? 366 : w; }
 static COLD void quadro_abre(int ar) {
     if (s_aberto) return;
 #if defined(TELA64_PALAVRAS) && !defined(TELA64_SEM_RSP)
@@ -1314,6 +1331,7 @@ static COLD void quadro_abre(int ar) {
     Area *q = &s_area[ar]; if (q->w != s_wt || q->h != s_ht || !s_wa) abre_tela(q->w, q->h);
     listas_pega();
     while (!(s_fb = display_try_get())) ocioso();
+    s_fb->width = s_wt;
     if (s_sync[s_fi]) while (!rspq_syncpoint_check(s_sync[s_fi])) ocioso();
     s_us = 0; s_aberto = true; s_da = ar; for (int i = 0; i < 2; i++) if (s_area[i].fb == s_fb) s_area[i].fb = NULL;
     s_arena_pos = 0; s_frame++; tela64_info.pacotes = 0; s_w = s_wstart = (uint32_t *)s_list[s_fi]; s_wend = (uint32_t *)(s_list[s_fi] + LIST_SIZE - 1024); s_wready = (uint8_t *)s_w; list_reserve(512);
@@ -1328,7 +1346,7 @@ static COLD void quadro_fecha(void) {
     if (!s_aberto) return;
     room(); alvo(false); if (s_apaga) { s_scx0 = s_scy0 = 0; s_scx1 = s_wt; s_scy1 = s_ht; W2(OP(C_SCISSOR), (s_wt << 14) | (s_ht << 2)); set_blend(0, 0, 0); set_comb(K_FLAT); set_prim(0); emit_fill(0, 0, s_wt, s_ht); }
     W2(OP(C_SYNC_PIPE), 0); list_submit(); s_area[s_da].fb = s_fb; tela64_info.us = TICKS_TO_US(s_us);
-    rdpq_detach_show(); s_sync[s_fi] = rspq_syncpoint_new(); s_fi = (s_fi + 1) % NFRAMES; s_w = NULL; s_aberto = false;
+    s_fb->width = visivel(s_wt); rdpq_detach_show(); s_sync[s_fi] = rspq_syncpoint_new(); s_fi = (s_fi + 1) % NFRAMES; s_w = NULL; s_aberto = false;
 }
 static uint32_t janela_cod(const Ret *t) { return t->w && t->h ? (~(t->w - 1) & 255) >> 3 | ((~(t->h - 1) & 255) >> 3) << 5 | (t->x & 255) >> 3 << 10 | (t->y & 255) >> 3 << 15 : 0; }
 static COLD void ambiente_aplica(void) {
@@ -1345,11 +1363,16 @@ static COLD void ambiente_aplica(void) {
 void tela64_ambiente(const Ambiente *a) { if (s_ambnovo && s_amb.limpa) ambiente_aplica(); s_amb = *a; s_ambnovo = true; }
 #ifdef TELA64_PALAVRAS
 /* lista montada por codigo traduzido (translate.py): as palavras tem o valor que tinham no PS1, e nao a ordem de campos do C do N64. Uma primitiva por vez e acertada numa area curta */
-#define P_COR(v) __builtin_bswap32(v)
+static inline uint32_t p_cor(uint32_t v) { v = (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF); return v << 16 | v >> 16; }      /* __builtin_bswap32 vira uma chamada no VR4300 */
+#define P_COR(v) p_cor(v)
 #define P_XY(v) ((v) << 16 | (v) >> 16)
 #define P_UV(v) ((uint32_t)__builtin_bswap16(v) << 16 | (v) >> 16)
 static QUENTE int palavras(const uint32_t *s, int len) {
-    int c = s[0] >> 24, k = c >> 5; if (k < 1 || k > 3) { estados(s, len); return len; }
+    int c = s[0] >> 24, k = c >> 5;
+    if (k == 7) { int n = 1; while (n < len && s[n] >> 29 == 7) n++; estados(s, n); return n; }      /* SetDrawEnv poe os estados e o retangulo que limpa a tela no mesmo pacote */
+    if (c == 2 && len > 3) { estados(s, 3); return 3; }
+    if (!c) return 1;
+    if (k < 1 || k > 3) { estados(s, len); return len; }
 #ifndef TELA64_SEM_RSP
     if (k == 1 && !s_fora && tela64_copia && rapido(pac_copia(s))) return 1 + (3 + (c >> 3 & 1)) * (1 + (c >> 2 & 1) + (c >> 4 & 1)) - (c >> 4 & 1);
 #endif
@@ -1412,7 +1435,7 @@ void tela64_espera(void) {
 /* a regiao esta numa tela: devolve a imagem ja terminada e tira o canto dela de r */
 static COLD const uint16_t *le_tela(Ret *r, int *passo) {
     int ar = area_de(r->x, r->y, r->w, r->h); if (ar < 0) return NULL;
-    Area *q = &s_area[ar]; surface_t *f = s_aberto && ar == s_da ? s_fb : q->fb; if (!f || f->width != q->w) return NULL;
+    Area *q = &s_area[ar]; surface_t *f = s_aberto && ar == s_da ? s_fb : q->fb; if (!f || f->stride / 2 != q->w) return NULL;
     if (s_aberto) list_flush(); rspq_wait(); r->x -= q->x; r->y -= q->y; *passo = f->stride / 2; return UncachedAddr(f->buffer);
 }
 /* gravou por cima de uma tela: o RDP pinta o mesmo pedaco nela */
@@ -1479,7 +1502,7 @@ void tela64_move(const Ret *rr, int x, int y) {
     int de = area_de(r.x, r.y, r.w, r.h), pa = area_de(x, y, r.w, r.h);
     if (de >= 0 && de == pa && r.x == x && r.y == y) return;
     bool cruza = de == pa && r.x < x + r.w && x < r.x + r.w && r.y < y + r.h && y < r.y + r.h;
-    if (de >= 0 && pa >= 0 && !cruza && s_aberto && pa == s_da && (de == s_da || (s_area[de].fb && s_area[de].fb->width == s_area[de].w)) && r.y + r.h <= s_area[de].y + s_area[de].h) {
+    if (de >= 0 && pa >= 0 && !cruza && s_aberto && pa == s_da && (de == s_da || (s_area[de].fb && s_area[de].fb->stride / 2 == s_area[de].w)) && r.y + r.h <= s_area[de].y + s_area[de].h) {
         Ret d = { x, y, r.w, r.h }; s_origem = &r; pinta_tela(&d, false, 0, 0, 0); s_origem = NULL; return;
     }
     s_suja = true; const uint16_t *f = le_tela(&r, &passo);

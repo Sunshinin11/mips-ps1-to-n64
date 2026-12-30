@@ -1,6 +1,7 @@
 /* Apoio em execucao do codigo traduzido por ps1aot.py. */
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 
 /* Registradores do jogo na passagem entre o assembly e o C */
 typedef struct { uint32_t gpr[32], pc; } Ps1Cpu;
@@ -13,6 +14,10 @@ void ps1aot_init(void);
 void ps1aot_pilha_init(void);
 /* O jogo esta num laco que so le memoria, esperando um aviso: o port pode por aqui o que no PS1 vinha por interrupcao. A ponte ja tem a dela. */
 void ps1aot_gira(void);
+/* A interrupcao de tela pegou o jogo no meio de uma conta dele: quem a trata chama ps1aot_pede_aviso() e, na saida dela, ps1aot_aviso roda antes de o jogo seguir, com todos os
+ * registradores guardados. So vale quando devolve true: codigo do jogo em execucao, fora das passagens entre ele e o C. */
+bool ps1aot_pede_aviso(void);
+void ps1aot_aviso(uint32_t *rascunho);
 /* O jogo leu ou escreveu direto num registrador do PS1 (1F801000 a 1F801FFF). r: os 32 registradores dele; devolve onde continuar. ponte/aparelho64.c atende. */
 uint32_t ps1aot_aparelho(uint32_t *r, uint32_t pc, uint32_t causa);
 /* Copia dados do disco (little-endian) para a RAM do jogo; dst e size multiplos de 4. */

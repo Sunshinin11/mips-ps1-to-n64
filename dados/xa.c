@@ -73,6 +73,16 @@ int main(int c, char **v) {
     if (c < 3 || !strchr("lsc", v[1][0]) || (*v[1] == 's' && c < 4) || (*v[1] == 'c' && c < 5)) { fprintf(stderr, "uso: xa lista IMAGEM [PADRAO] | xa som IMAGEM PASTA [PADRAO] | xa cru IMAGEM ARQUIVO SAIDA\n"); return 1; }
     modo = v[1]; if (*modo == 's') { char b[1100]; pasta = v[3]; if (c > 4) padrao = v[4]; snprintf(b, sizeof b, "%s/lista.txt", pasta); if (!(L = fopen(b, "w"))) morre("nao gravei", b); } else if (*modo == 'c') { padrao = v[3]; saida = v[4]; } else if (c > 3) padrao = v[3];
     iso_abre(v[2], arquivo); if (iso_s == 2048) morre("esta imagem (2048 bytes por setor) perdeu o som e o video do disco;", "use .bin/.cue");
+    /* faixas de audio do CD: ja sao som puro. Arquivo 254 na tabela: nao e XA */
+    for (int i = 0; i < iso_nfx && *modo != 'c'; i++) {
+        Faixa *f = &iso_fx[i]; if (*modo == 'l') { printf("faixa de audio %d  setor %u a %u  %.1f s\n", f->num, f->lba, f->lba + f->n - 1, f->n / 75.); continue; }
+        FILE *q = fopen(f->arq, "rb"); if (!q || !f->n) { if (q) fclose(q); continue; }
+        char c[1200]; snprintf(c, sizeof c, "%s/%03d.wav", pasta, total); FILE *w = fopen(c, "wb"); if (!w) morre("nao gravei", c);
+        uint32_t B = f->n * 2352, H[11] = { 0x46464952, 36 + B, 0x45564157, 0x20746d66, 16, 1 | 2 << 16, 44100, 176400, 4 | 16 << 16, 0x61746164, B }; static uint8_t b[2352 * 64]; int mudo = 1;
+        fwrite(H, 1, 44, w); fseeko(q, f->pos, SEEK_SET); for (uint32_t k = B; k;) { size_t m = fread(b, 1, k < sizeof b ? k : sizeof b, q); if (!m) break; for (size_t j = 0; j < m && mudo; j += 2) if (abs((int16_t)(b[j] | b[j + 1] << 8)) > 8) mudo = 0; fwrite(b, 1, m, w); k -= m; }
+        fclose(q); fclose(w); if (mudo) { remove(c); printf("  faixa %d: so silencio, fica de fora\n", f->num); continue; }
+        fprintf(L, "%03d %u %u 254 %d %u 44100 2 faixa de audio %d do CD\n", total++, f->lba, f->lba + f->n - 1, f->num, f->n * 588, f->num);
+    }
     if (*modo == 's') { fclose(L); printf("%d gravacoes\n", total); } else if (*modo == 'c' && !total) morre("nao achei no disco:", padrao);
     return 0;
 }

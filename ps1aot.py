@@ -26,6 +26,8 @@ class Aot:
         s.lidas = {}; s.copia = None; s.out = []; s.stubs = []; s.badjr = []; s.need = set(); s.stat = collections.Counter()
         s.gte, s.gte_flag, s.gteops = gte, gte_flag, set()
         if gte: s.rw = s.rw_gte
+    troca = None         # (a, b): codigo de partida que da lugar aos modulos. Quem chama de fora dali olha na memoria o que esta la agora
+    outras = ()          # imagens sempre presentes [(base, bytes)]: um modulo pode ter a tabela de saltos dele guardada la
     table_prefix = 'ps1aot'; pede_lacos = None; lacos = {}; usa_zero = False; modulos = False
     light = staticmethod(lambda sym: True)       # True: a funcao C so precisa de a0-a3, pilha e v0/v1
     def w(s, a):
@@ -38,6 +40,28 @@ class Aot:
         if r is None: r = s.lidas[i] = not (s.rw(i) is None or (i >> 26 == 0 and i & 63 in (1, 5, 10, 11, 14, 15) + tuple(range(20, 24)) + tuple(range(28, 32)) + tuple(range(44, 64))))
         return r
     def inimg(s, a): return s.b <= a <= s.b + len(s.d) - 4
+    def dado(s, a):
+        """a palavra em a, desta imagem ou de uma sempre presente; None se nao e de nenhuma"""
+        if a & 3: return None
+        if s.inimg(a): return s.w(a)
+        for b, d in s.outras:
+            if b <= a <= b + len(d) - 4: return struct.unpack_from('<I', d, a - b)[0]
+        return None
+    def e_volta(s, x):
+        """jr rX em x, com rX sempre uma copia do $ra (funcao em assembly que guarda a volta num registrador)? Olha a funcao inteira, de um fim ao outro"""
+        r = s.w(x) >> 21 & 31; copia = False; i = x
+        for passo in (-4, 4):
+            y = x + (passo if passo < 0 else 8)
+            while s.inimg(y) and abs(y - x) < 512:
+                i = s.w(y); e = s.rw(i)
+                if e is None or i == 0x03E00008 and passo < 0: break
+                if r in e[1]:
+                    if i >> 26 == 0 and i & 63 in (0x21, 0x25) and {i >> 21 & 31, i >> 16 & 31} == {0, 31}: copia = True
+                    elif not (i >> 26 == 0 and i & 63 == 8): return False if passo < 0 and not copia else copia
+                    if passo < 0: break
+                if passo > 0: break
+                y += passo
+        return copia
 
     # efeito de uma instrucao: (le, escreve)
     nomes = ()
@@ -217,8 +241,8 @@ class Aot:
                         k = s.w(q)
                         if k >> 26 == 15 and k >> 16 & 31 == i >> 21 & 31:
                             t = ((k & 0xFFFF) << 16) + g(i) + lo & 0xFFFFFFFF
-                            if s.inimg(t) and s.inimg(t + n * 4 - 4):
-                                o = [s.w(t + 4 * c) for c in range(n)]
+                            o = [s.dado(t + 4 * c) for c in range(n)]
+                            if None not in o:
                                 if all(v & 3 == 0 and s.inimg(v) and abs(v - x) < 0x8000 for v in o): return o
                             break
                     break
@@ -240,7 +264,7 @@ class Aot:
                     elif k >> 26 == 9 and b in regs and a == b: lo[b] += se(k)
                     elif k >> 26 == 15 and b in regs:
                         t = ((k & 0xFFFF) << 16) + lo[b] & 0xFFFFFFFF; o = []
-                        while s.inimg(t) and s.inimg(s.w(t)) and s.w(t) & 3 == 0: o.append(s.w(t)); t += 4
+                        while (v := s.dado(t)) is not None and s.inimg(v) and v & 3 == 0: o.append(v); t += 4
                         for q in range(y - 4, y - 64, -4):          # quantas entradas: o sltiu do indice, com o desvio dele logo depois. Sem isso a leitura entra na tabela ou nos dados seguintes
                             if s.inimg(q) and s.w(q) >> 26 == 11 and any(s.w(q + 4 * e) >> 26 in (4, 5) and s.w(q + 4 * e) >> 21 & 31 == s.w(q) >> 16 & 31 for e in (1, 2)):
                                 if 0 < s.w(q) & 0xFFFF < len(o): o = o[:s.w(q) & 0xFFFF]
@@ -262,7 +286,7 @@ class Aot:
             code.difference_update(range(a, a + funcs.get(a, 0), 4))
         s.code = code; L = sorted(code); s.starts = set(funcs)
         labels = {a for a in funcs if a in code}; s.entries = set(labels)
-        slots = set(); s.jt = set()
+        slots = set(); s.jt = set(); s.volta = set()
         for x in L:
             i = s.w(x)
             if s.is_branch(i):
@@ -271,6 +295,7 @@ class Aot:
                 if op == 0:
                     if i & 63 == 8 and (i >> 21 & 31) != 31:
                         jt = [t for t in s.jump_table(x) if t in code]
+                        if not jt and s.e_volta(x): s.volta.add(x); continue
                         if not jt: s.stat['jr sem tabela'] += 1; s.badjr.append(x); print(s.n, 'jr sem tabela em %08x' % x, file=sys.stderr)
                         s.jt.update(jt)
                 else:
@@ -517,8 +542,16 @@ class Aot:
         op = i >> 26
         if op in s.NAME:
             rs, rt = i >> 21 & 31, i >> 16 & 31
+            if rt == 28 and op == 0x23: return []  # ReloadGP: aqui o $gp do jogo e constante, e o do N64 nao pode mudar
+            if rt == 28 and op == 0x2B:            # SaveGP: guarda o do jogo, nao o do N64
+                if s.gp is None: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
+                q = s.dead(live, rs); p = q or next(q for q in range(2, 16) if q != rs); hi, lo = s.hilo(s.gp)
+                r = ['lui $%d,0x%x' % (p, hi), 'addiu $%d,$%d,%d' % (p, p, lo)] + s.seq(x, i & ~(31 << 16) | p << 16, live | 1 << p)
+                return r if q else ['mtc1 $%d,$f2' % p] + r + ['mfc1 $%d,$f2' % p]
             r = s.memseq(x, i, s.dead(live, rt))
-            if r is False: raise SystemExit('%s: sem registrador livre em %08x' % (s.n, x))
+            if r is False:                         # o jogo usa todos: um deles espera num registrador de ponto flutuante, que o jogo nao tem
+                q = next(q for q in range(2, 16) if q not in (rs, rt)); s.stat['emprestado'] += 1
+                r = s.memseq(x, i, q); return ['mtc1 $%d,$f1' % q] + r[0] + [r[1], 'mfc1 $%d,$f1' % q]
             return r[0] + [r[1]]
         if s.gte and op in (0x12, 0x32, 0x3A): return s.gteseq(x, i, live)
         if op == 15 and i & 0xFFFF in (0xBF80, 0x9F80): return ['lui $%d,0x1F80' % (i >> 16 & 31)]      # espelhos dos registradores e do scratchpad: no N64 so o endereco baixo existe
@@ -530,6 +563,11 @@ class Aot:
             hi, lo = s.hilo(a); return ['lui $%d,0x%x' % (rt, hi), 'addiu $%d,$%d,%d' % (rt, rt, lo)]
         e = s.rw(i)
         if e is None: raise SystemExit('%s: instrucao sem traducao %08x em %08x' % (s.n, i, x))
+        if op == 0 and i & 63 == 0x25 and i >> 11 & 31 == 29 and not {rs, i >> 16 & 31} & {0, 28, 29} and not live >> 1 & 1:
+            # partida montando a pilha com o tamanho da RAM (or $sp,topo,0x80000000). O jogo pode ter sido ligado para os 8 MB do kit de desenvolvimento: no PS1 a RAM se repete a cada 2 MB
+            return ['or $1,$%d,$%d' % (rs, i >> 16 & 31), 'addiu $1,$1,-1', 'sll $1,$1,11', 'srl $1,$1,11', 'addiu $1,$1,1', 'lui $29,0x8000', 'addu $29,$29,$1']      # -1 e +1: a pilha pode comecar bem no fim dos 2 MB
+        if op == 0 and i & 63 in (0x20, 0x21, 0x25) and {rs, i >> 16 & 31} == {0, 28} and s.gp is not None:      # move rX,$gp
+            rd = i >> 11 & 31; hi, lo = s.hilo(s.gp); return ['lui $%d,0x%x' % (rd, hi), 'addiu $%d,$%d,%d' % (rd, rd, lo)] if rd not in (0, 28) else []
         if 28 in e[0]: raise SystemExit('%s: uso de $gp em %08x' % (s.n, x))
         if 28 in e[1]: return []                   # o $gp do jogo e constante
         return ['.word 0x%08x' % s.fix(i)]
@@ -541,7 +579,8 @@ class Aot:
         rd_, wr_ = s.rw(i)
         call = op == 3 or (op == 0 and fn == 9) or (op == 1 and rt & 16)
         t = None if op == 0 else s.target(x, i)
-        far = t is not None and t not in s.code
+        muda = s.troca and t is not None and s.troca[0] <= t < s.troca[1] and not s.troca[0] <= x < s.troca[1]
+        far = t is not None and (t not in s.code or muda)
         # registradores vivos depois do slot
         sc = s.succ(x)
         la = s.ALLREGS
@@ -551,7 +590,7 @@ class Aot:
         dseq = [] if ds == 0 else s.seq(x + 4, ds, la | sum(1 << r for r in rd_))
         drd, dwr = s.rw(ds) if ds else ((), ())
         slot = 'nop'
-        needat = far or (op == 0 and not (fn == 8 and rs == 31))
+        volta = op == 0 and fn == 8 and (rs == 31 or x in s.volta); needat = far or (op == 0 and not volta)
         pre_ok = not (set(dwr) & set(rd_)) and not (call and (31 in drd or 31 in dwr))
         latch = None
         if dseq:
@@ -574,7 +613,7 @@ class Aot:
             else: raise SystemExit('%s: slot complicado em %08x: %s' % (s.n, x, dseq))
         s.stat['saltos'] += 1
         if op == 0:
-            if fn == 8 and rs == 31: o += ['jr $31', slot]; return
+            if volta: o += ['jr $%d' % rs, slot]; return
             o += s.ligado(['lw $1,0($%d)' % rs]) + ['jalr $31,$1' if fn == 9 else 'jr $1', slot]
             if fn == 9 and (i >> 11 & 31) != 31: raise SystemExit('jalr sem $ra em %08x' % x)
             return
@@ -585,7 +624,7 @@ class Aot:
                 if op == 3: o += ['bal L_%08X' % t if abs(t - x) < 70000 else 'jal L_%08X' % t, slot]
                 else: o += ['b L_%08X' % t if abs(t - x) < 70000 else 'j L_%08X' % t, slot]
                 return
-            if s.b <= t < s.b + len(s.d):          # mesma imagem, funcao em C
+            if s.b <= t < s.b + len(s.d) and not muda:          # mesma imagem, funcao em C
                 s.need.add(t); o += ['%s T_%08X' % ('jal' if op == 3 else 'j', t), slot]; return
             o += s.ligado(['lui $1,0x%x' % s.hilo(t)[0], 'lw $1,%d($1)' % s.hilo(t)[1]]) + ['jalr $31,$1' if op == 3 else 'jr $1', slot]
             return
@@ -595,7 +634,7 @@ class Aot:
             s.need.add(t); lab = 'X_%08X' % x
             o += ['%s,%s' % (nm, lab), slot]
             s.stubs += ['%s: lui $1,0x%x; lw $1,%d($1); jr $1; nop' % ((lab,) + s.hilo(t))]
-        elif op != 1 and s.espera(x, t) or op == 1 and not rt & 16 and s.espera(x, t):
+        elif op != 1 and s.espera(x, t) or op == 1 and not rt & 16 and s.espera(x, t) or op in (4, 5) and s.espera_ocupada(x, t):
             o += ['%s,G_%08X' % (nm, x), slot]; s.gira(x, t)
         else: o += ['%s,L_%08X' % (nm, t), slot]
     def ligado(s, le):
@@ -619,9 +658,54 @@ class Aot:
                 leu = True
             for r in esc: fixo.add(r) if ok or op == 15 else fixo.discard(r)
         return leu or not muda                                 # sem ler nada e sem mudar nada: laco parado de vez
+    def espera_ocupada(s, x, t):
+        """laco curto que sai quando uma palavra da memoria muda, mas que ninguem dentro dele escreve: so um aviso pode muda-la. O que o jogo faz enquanto espera (contar,
+        sortear numeros numa funcao pequena) nao muda isso"""
+        i = s.w(x); r = i >> 21 & 31 or i >> 16 & 31
+        if not s.giro or not x - 128 <= t < x or i >> 21 & 31 and i >> 16 & 31: return False
+        I = [(y, s.w(y)) for y in range(t, x + 8, 4)]; V = {}; mexe = set(); E = None; K = []
+        def anda(y, i):                                            # valores que se sabem sem rodar: lui, addiu, ori, move
+            op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31; im = ((i & 0xFFFF) ^ 0x8000) - 0x8000
+            v = (i & 0xFFFF) << 16 if op == 15 else V[rs] + im & 0xFFFFFFFF if op == 9 and rs in V else V[rs] | i & 0xFFFF if op == 13 and rs in V else V[rs | rt] if op == 0 and i & 63 in (0x21, 0x25) and not (rs and rt) and rs | rt in V else None
+            if op == 3: [V.pop(q, None) for q in (*range(1, 16), 24, 25, 31)]
+            for q in (s.rw(i) or ((), ()))[1]: V.pop(q, None) if v is None else V.__setitem__(q, v)
+        for y in range(max(s.b, t - 96), t, 4): anda(y, s.w(y))
+        for y, i in I: mexe.update((s.rw(i) or ((), ()))[1])
+        if any(i >> 26 == 3 for y, i in I): mexe |= {*range(1, 16), 24, 25}
+        for q in list(V): V.pop(q) if q in mexe else None
+        for y, i in I:
+            op, rs = i >> 26, i >> 21 & 31; e = V[rs] + ((i & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF if rs in V else None
+            if y != x and op in (1, 2, 4, 5, 6, 7) or y not in s.code or op == 0 and i & 63 in (8, 9, 12) or op in (0x10, 0x12, 0x32, 0x3A): return False
+            if y < x and r in (s.rw(i) or ((), ()))[1]:
+                if not 0x20 <= op <= 0x25 or e is None: return False
+                E = e
+            if 0x28 <= op <= 0x2E: K.append(e)
+            if op == 3:
+                f = s.target(y, i)
+                for z in range(f, f + 160, 4):                     # so funcao pequena que nao chama ninguem
+                    if not s.inimg(z) or z not in s.code: return False
+                    j = s.w(z); o, b = j >> 26, j >> 21 & 31
+                    if j == 0x03E00008: break
+                else: return False
+                g = {}
+                for z in range(f, z + 8, 4):
+                    j = s.w(z); o, b, d = j >> 26, j >> 21 & 31, j >> 16 & 31
+                    if j == 0x03E00008: continue
+                    if o in (1, 2, 3, 4, 5, 6, 7, 0x10, 0x12, 0x32, 0x3A) or o == 0 and j & 63 in (8, 9, 12): return False
+                    if 0x28 <= o <= 0x2E: K.append(g[b] + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF if b in g else None)
+                    for q in (s.rw(j) or ((), ()))[1]:
+                        if 16 <= q <= 23 or q >= 28: return False
+                        g.pop(q, None)
+                    if o == 15: g[d] = (j & 0xFFFF) << 16
+            anda(y, i)
+        return E is not None and None not in K and all(k & ~3 != E & ~3 for k in K)
     giro = True
     def gira(s, x, t):
         g = 'G_%08X' % x; s.stat['esperas'] += 1
+        # funcao que e so "j para si mesma": parada de proposito. Dentro de um aviso nada mais a tiraria dali; a ponte avisa e ela volta a quem chamou (ps1aot_solta)
+        if x == t and x in s.entries and s.w(x) >> 26 == 2:
+            s.stubs += ['%s: lui $1,%%hi(ps1aot_giro_ra); sw $31,%%lo(ps1aot_giro_ra)($1); jal ps1aot_giro; nop; lui $1,%%hi(ps1aot_solta); lw $31,%%lo(ps1aot_solta)($1); beq $31,$0,.+24; sw $0,%%lo(ps1aot_solta)($1); lui $31,%%hi(ps1aot_giro_ra); lw $31,%%lo(ps1aot_giro_ra)($31); jr $31; nop; lui $31,%%hi(ps1aot_giro_ra); lw $31,%%lo(ps1aot_giro_ra)($31); j L_%08X; nop' % (g, t)]
+            return
         s.stubs += ['%s: lui $1,%%hi(ps1aot_giro_ra); sw $31,%%lo(ps1aot_giro_ra)($1); jal ps1aot_giro; nop; lui $31,%%hi(ps1aot_giro_ra); lw $31,%%lo(ps1aot_giro_ra)($31); j L_%08X; nop' % (g, t)]
     def memseq_tmp(s, x, i, tmp):
         op, rs, rt = i >> 26, i >> 21 & 31, i >> 16 & 31
@@ -699,6 +783,7 @@ def discover(a, funcs, cover, native, seeds, sure=(), varre=True, novo=None):
                 if not a.inimg(x) or (a.w(x) >> 26 >= 0x20 and a.w(x) >> 21 & 31 == 0 and t not in sure and not a.usa_zero) or not a.instrucao(a.w(x)): good = False; break
                 seen.add(x); i = a.w(x)
                 if a.is_branch(i):
+                    if not a.inimg(x + 4): good = False; break      # desvio na ultima palavra da imagem: e dado
                     seen.add(x + 4); op = i >> 26
                     if op == 0 and i & 63 == 8:
                         if i >> 21 & 31 != 31: todo += a.jump_table(x)
@@ -708,7 +793,7 @@ def discover(a, funcs, cover, native, seeds, sure=(), varre=True, novo=None):
                     if op == 2 or (op == 4 and i >> 16 & 0x3FF == 0): break
                     x += 4
                 x += 4
-        if not good or not seen or (t not in sure and len(seen) < 4 and max(seen) + 4 not in cover and max(seen) + 4 not in novo): continue
+        if not good or not seen or (t not in sure and len(seen) < 4 and not any(a.w(x) == 0x03E00008 for x in seen) and max(seen) + 4 not in cover and max(seen) + 4 not in novo): continue
         lo = min(seen); hi = lo
         while hi in seen: hi += 4                    # daqui em diante pode ser codigo ja conhecido
         if max(seen) >= hi and any(y not in cover and y not in novo for y in range(hi, max(seen))): hi = max(seen) + 4
@@ -717,10 +802,36 @@ def discover(a, funcs, cover, native, seeds, sure=(), varre=True, novo=None):
         funcs[t] = hi - t; found_all.append(t); novo.update(range(t, hi, 4)); n_ = {f for f in found if a.inimg(f)}; seeds |= n_; sure |= n_
     return found_all
 
+def lidos(a, cover):
+    """enderecos que o codigo le ou grava com lui + deslocamento, com ou sem um indice somado no meio: ali ha dados"""
+    r = set()
+    for x in cover:
+        i = a.w(x)
+        if i >> 26 != 15: continue
+        q = i >> 16 & 31
+        for y in range(x + 4, x + 32, 4):
+            if y not in cover: break
+            j = a.w(y); op = j >> 26
+            if op >= 0x20 and j >> 21 & 31 == q: r.add((i << 16) + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF); break
+            e = (a.rw(j) or ((), ()))[1]
+            if q in e and not (op == 0 and j & 63 == 0x21 and (j >> 21 & 31 == q or j >> 16 & 31 == q)): break
+            if a.is_branch(j): break
+    return r
+
+def parece_dado(a, t, fim):
+    """numeros que por acaso se leem como instrucoes: desvio condicional para longe, desvio logo depois de desvio, registradores do sistema ($k0, $k1)"""
+    antes = False
+    for x in range(t, fim, 4):
+        i = a.w(x); op = i >> 26; d = a.is_branch(i); le, esc = a.rw(i) or ((), ())
+        if d and antes or 26 in le or 27 in le or 26 in esc or 27 in esc: return True
+        if d and op in (1, 4, 5, 6, 7) and not t - 4096 <= a.target(x, i) < fim + 4096: return True
+        antes = d
+    return False
+
 def vaos(a, funcs, cover, native):
     """O que ninguem cita: funcao sem uso, ou chamada por um endereco calculado. No meio do codigo, o que vem logo depois de uma funcao e outra funcao;
     fora dele, so vale o que abre pilha ou vem depois de um fim de funcao. Tem de se ler inteiro como codigo e terminar. Devolve as novas."""
-    todas = []
+    todas = []; dado = lidos(a, cover)
     while True:
         cob = sorted(cover); novo = []
         if not cob: return todas
@@ -737,7 +848,7 @@ def vaos(a, funcs, cover, native):
                 f2, c2 = {}, set(); n = discover(a, f2, cover, native, {t}, {t}, False, c2)
                 if t not in f2: continue
                 fim = t + f2[t]; W = [a.w(x) for x in range(t, fim, 4)]
-                if fim not in cover and not any(w == 0x03E00008 or w >> 16 == 0x1000 or w >> 26 == 2 for w in W) or sum(w == 0 for w in W) * 2 > len(W): continue
+                if fim not in cover and not any(w == 0x03E00008 or w >> 16 == 0x1000 or w >> 26 == 2 for w in W) or sum(w == 0 for w in W) * 2 > len(W) or t in dado or parece_dado(a, t, fim): continue
                 funcs.update(f2); cover.update(c2); novo += n
         if not novo: return todas
         todas += novo

@@ -12,13 +12,17 @@ static const uint8_t T8[8][2] = { { 13, 1 }, { 0, 6 }, { 12, 1 }, { 11, 1 }, { 3
 static const uint8_t T7[8][2] = { { 2, 2 }, { 9, 1 }, { 0, 4 }, { 8, 1 }, { 7, 1 }, { 6, 1 }, { 1, 2 }, { 5, 1 } };       /* 0000 1xx tem 7 bits; 0001 xx tem 6 */
 static const uint8_t ZZ[64] = { 0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63 };
 static const uint8_t QT[64] = { 2, 16, 19, 22, 26, 27, 29, 34, 16, 16, 22, 24, 27, 29, 34, 37, 19, 22, 26, 27, 29, 34, 34, 38, 22, 22, 26, 27, 29, 34, 37, 40, 22, 26, 27, 29, 32, 35, 40, 48, 26, 27, 29, 32, 35, 40, 48, 58, 26, 27, 29, 34, 38, 46, 56, 69, 27, 29, 35, 38, 46, 56, 69, 83 };
-typedef struct { const uint8_t *p; uint32_t v; int n; } Bits;                 /* os bits vem em palavras de 16, a de cima primeiro */
-static inline uint32_t olha(Bits *b) { while (b->n <= 16) { b->v |= (uint32_t)(b->p[0] | b->p[1] << 8) << (16 - b->n); b->p += 2; b->n += 16; } return b->v; }
-static inline void anda(Bits *b, int k) { b->v <<= k; b->n -= k; }
-static inline uint32_t pega(Bits *b, int k) { uint32_t v = olha(b) >> (32 - k); anda(b, k); return v; }
-static inline int zeros(uint32_t v) { int z = 0; while (!(v >> 31) && z < 32) v <<= 1, z++; return z; }
+typedef struct { const uint8_t *p; uint32_t v; int n; uintptr_t inv; } Bits;                 /* os bits vem em palavras de 16, a de cima primeiro */
+/* inv = 2: a lista esta na memoria de um jogo traduzido, com as meias palavras trocadas dentro de cada palavra; cada uma ja tem o valor certo */
+#define MEIA(p, inv) ((inv) ? *(const uint16_t *)((uintptr_t)(p) ^ 2) : (uint32_t)((p)[0] | (p)[1] << 8))
+#define DENTRO static inline __attribute__((always_inline))
+DENTRO uint32_t olha(Bits *b) { if (b->n <= 16) { b->v |= MEIA(b->p, b->inv) << (16 - b->n); b->p += 2; b->n += 16; if (b->n <= 16) { b->v |= MEIA(b->p, b->inv) << (16 - b->n); b->p += 2; b->n += 16; } } return b->v; }
+DENTRO void anda(Bits *b, int k) { b->v <<= k; b->n -= k; }
+DENTRO uint32_t pega(Bits *b, int k) { uint32_t v = olha(b) >> (32 - k); anda(b, k); return v; }
+static uint8_t s_z8[256]; static void monta_z8(void) { if (!s_z8[0]) for (int i = 0; i < 256; i++) { int z = 0; while (z < 8 && !(i >> (7 - z) & 1)) z++; s_z8[i] = z; } }
+DENTRO int zeros(uint32_t v) { int z = s_z8[v >> 24]; return z < 8 ? z : 8 + s_z8[v >> 16 & 255]; }      /* 16 ja nao e codigo valido */
 /* versao 3: diferenca para o bloco anterior da mesma cor. O comprimento dela vem antes, em codigo de tamanho variavel */
-static int dc3(Bits *b, int cor, int *ant) {
+DENTRO int dc3(Bits *b, int cor, int *ant) {
     uint32_t v = olha(b); int um = 0, t, k; while (um < 8 && v >> (31 - um) & 1) um++;
     if (cor) { if (um < 2) t = um ? 2 : v >> 30 & 1, k = 2; else t = um + 1, k = um + 1; if (t > 8) return -1; }
     else if (um == 0) t = (v >> 30 & 1) + 1, k = 2;
@@ -31,22 +35,23 @@ int DecDCTvlcSize(int n) { return 0; }
 int DecDCTvlcSize2(int n) { return 0; }
 void DecDCTvlcBuild(void *t) {}
 /* BS -> lista de (corrida, valor) de 16 bits, com 0xFE00 no fim de cada bloco. 0 = certo, -1 = arquivo estragado */
-int DecDCTvlc(const void *bs, void *buf) {
-    const uint8_t *h = bs; uint16_t *o = buf; int pal = h[0] | h[1] << 8, q = (h[4] | h[5] << 8) & 63, ver = h[6] | h[7] << 8, ant[3] = { 0 }; Bits b = { h + 8, 0, 0 };
-    if ((h[2] | h[3] << 8) != 0x3800 || ver < 1 || ver > 3) { o[0] = o[1] = 0; return -1; }
-    o[0] = 0x3800; o[1] = pal; uint16_t *d = o + 2, *fim = d + pal * 2;
+DENTRO int vlc(const void *bs, void *buf, uintptr_t inv) {
+    const uint8_t *h = bs; uint16_t *o = buf; monta_z8(); int pal = MEIA(h, inv), q = MEIA(h + 4, inv) & 63, ver = MEIA(h + 6, inv), ant[3] = { 0 }; Bits b = { h + 8, 0, 0, inv };
+    #define SAI_(p) (*(uint16_t *)((uintptr_t)(p) ^ inv))
+    if (MEIA(h + 2, inv) != 0x3800 || ver < 1 || ver > 3) { o[0] = o[1] = 0; return -1; }
+    SAI_(o) = inv ? pal : 0x3800; SAI_(o + 1) = inv ? 0x3800 : pal;      /* o jogo le o cabecalho como uma palavra */ uint16_t *d = o + 2, *fim = d + pal * 2;
     for (int bl = 0; d < fim; bl = bl == 5 ? 0 : bl + 1) {
         int dc; if (ver < 3) { if (olha(&b) >> 22 == 0x1FF) break; dc = pega(&b, 10); } else { if (olha(&b) >> 22 == 0x3FF) break; dc = dc3(&b, bl < 2, &ant[bl < 2 ? bl : 2]); if (dc < 0) return -1; }
-        *d++ = q << 10 | dc;
+        { SAI_(d) = q << 10 | dc; d++; }
         for (;;) {
-            if (d >= fim) return *(fim - 1) == 0xFE00 ? 0 : -1;
+            if (d >= fim) return SAI_(fim - 1) == 0xFE00 ? 0 : -1;
             uint32_t v = olha(&b); int z = zeros(v), r, l, k;
-            if (z == 0) { if (!(v >> 30 & 1)) { anda(&b, 2); *d++ = 0xFE00; break; } r = 0; l = 1; k = 2; }
+            if (z == 0) { if (!(v >> 30 & 1)) { anda(&b, 2); { SAI_(d) = 0xFE00; d++; } break; } r = 0; l = 1; k = 2; }
             else if (z == 1) { if (v >> 29 & 1) r = l = 1, k = 3; else { k = 4; r = v >> 28 & 1 ? 2 : 0; l = r ? 1 : 2; } }
             else if (z == 2) { int x = v >> 27 & 3; if (x) k = 5, r = x == 1 ? 0 : x == 2 ? 4 : 3, l = x == 1 ? 3 : 1; else x = v >> 24 & 7, r = T8[x][0], l = T8[x][1], k = 8; }
             else if (z == 3) { int x = v >> 26 & 3; r = T7[4 + x][0]; l = T7[4 + x][1]; k = 6; }
             else if (z == 4) { int x = v >> 25 & 3; r = T7[x][0]; l = T7[x][1]; k = 7; }
-            else if (z == 5) { anda(&b, 6); *d++ = pega(&b, 16); continue; }
+            else if (z == 5) { anda(&b, 6); { SAI_(d) = pega(&b, 16); d++; } continue; }
             else if (z == 6) { int x = v >> 22 & 7; r = T10[x][0]; l = T10[x][1]; k = 10; }
             else if (z == 7) { int x = v >> 20 & 15; r = T12[x][0]; l = T12[x][1]; k = 12; }
             else if (z == 8) { int x = v >> 19 & 15; r = T13[x][0]; l = T13[x][1]; k = 13; }
@@ -54,12 +59,14 @@ int DecDCTvlc(const void *bs, void *buf) {
             else if (z == 10) { int x = v >> 17 & 15; if (x < 9) r = 0, l = 40 - x; else r = 1, l = 23 - x; k = 15; }
             else if (z == 11) { int x = v >> 16 & 15; r = T16[x][0]; l = T16[x][1]; k = 16; }
             else return -1;
-            int s = v >> (31 - k) & 1; anda(&b, k + 1); *d++ = r << 10 | ((s ? -l : l) & 0x3FF);
+            int s = v >> (31 - k) & 1; anda(&b, k + 1); { SAI_(d) = r << 10 | ((s ? -l : l) & 0x3FF); d++; }
         }
     }
-    while (d < fim) *d++ = 0xFE00;
+    while (d < fim) { SAI_(d) = 0xFE00; d++; }
     return 0;
 }
+int DecDCTvlc(const void *bs, void *buf) { return vlc(bs, buf, 0); }
+int mdec64_vlc_ps1(const void *bs, void *buf) { return vlc(bs, buf, 2); }      /* para a ponte: entrada e saida na memoria do jogo, na ordem dela, em multiplos de 4 */
 int DecDCTvlc2(const void *bs, void *buf, void *t) { return DecDCTvlc(bs, buf); }
 
 /* ---------------------------------------------------------------- imagem */
@@ -99,16 +106,21 @@ static void macro(void) {
 /* ------ a tira inteira no RSP (rsp_mdec64.S): 16 pontos de largura, 15 bits. O de 24 bits continua na CPU */
 #ifdef N64
 #include <libdragon.h>
+#include <malloc.h>
 DEFINE_RSP_UCODE(rsp_mdec64);
 static uint32_t s_rid, s_onde[4] __attribute__((aligned(16))); static bool s_nova; bool mdec64_sem_rsp;
 static bool tira_rsp(void *d, int n) {      /* a saida fica em bswap32 da ordem do PS1, que e a ordem do jogo na ponte */
-    if (mdec64_sem_rsp || s_modo & 1 || n < 512 || n & 511 || (uintptr_t)d & 7 || s_tp != s_tn || !s_p) return false;
+    if (mdec64_sem_rsp || s_modo & 1 || n < 512 || n & 511 || (uintptr_t)d & 3 || s_tp != s_tn || !s_p) return false;
+    static uint8_t *mesa; static int nmesa; void *fim = NULL;                       /* o RSP so grava em multiplos de 8: destino torto passa por uma mesa */
+    if ((uintptr_t)d & 7) { if (nmesa < n) { free(mesa); mesa = memalign(16, n); nmesa = mesa ? n : 0; if (!mesa) return false; } fim = d; d = mesa; }
     if (!s_rid) { rspq_init(); s_rid = rspq_overlay_register(&rsp_mdec64); }
     if (s_nova) { s_nova = false; if (s_pf > s_p) data_cache_hit_writeback(s_p, (const uint8_t *)s_pf - (const uint8_t *)s_p + 2); }
     data_cache_hit_writeback_invalidate(d, n); data_cache_hit_writeback_invalidate(s_onde, 16);
     rspq_write(s_rid, 0, s_inv | (s_modo & 2 ? 0x8000 : 0), PhysicalAddr(s_p), PhysicalAddr(s_pf), PhysicalAddr(d), n / 512, PhysicalAddr(s_onde), 0);
     rspq_syncpoint_t t = rspq_syncpoint_new(); rspq_flush(); rspq_syncpoint_wait(t);
-    s_p = (const uint16_t *)((uintptr_t)s_p + (*(volatile uint32_t *)UncachedAddr(s_onde) - PhysicalAddr(s_p))); return true;
+    s_p = (const uint16_t *)((uintptr_t)s_p + (*(volatile uint32_t *)UncachedAddr(s_onde) - PhysicalAddr(s_p)));
+    if (fim) { const uint64_t *o = d; uint32_t *q = fim; for (int i = 0; i < n; i += 32, o += 4, q += 8) { uint64_t a = o[0], b = o[1], c = o[2], e = o[3]; q[0] = a >> 32; q[1] = a; q[2] = b >> 32; q[3] = b; q[4] = c >> 32; q[5] = c; q[6] = e >> 32; q[7] = e; } }
+    return true;
 }
 #define NOVA() (s_nova = true)
 #else
@@ -121,7 +133,7 @@ static void pronto(void) {     /* o aviso de fim costuma pedir a tira seguinte: 
 }
 void DecDCTin(const void *buf, int modo) { const uint16_t *b = buf; s_p = b + 2; s_pf = s_p + b[1] * 2; s_modo = modo; s_inv = 0; s_tn = s_tp = 0; NOVA(); if (s_ci) s_ci(); }
 void mdec64_lista_ps1(const void *buf, int modo) { const uint16_t *b = buf; s_inv = 2; s_p = b + 2; s_pf = s_p + LE_(b) * 2; s_modo = modo; s_tn = s_tp = 0; NOVA(); if (s_ci) s_ci(); }      /* DecDCTin para a ponte: le direto da memoria do jogo */
-static void vira(uint32_t *p, int n) { for (; n > 0; n -= 4, p++) *p = __builtin_bswap32(*p); }
+static void vira(uint32_t *p, int n) { for (; n > 0; n -= 4, p++) { uint32_t v = *p; v = (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF); *p = v << 16 | v >> 16; } }
 static void tira(void *img, int n) { uint8_t *d = img; while (n > 0) { if (s_tp == s_tn) macro(); int k = s_tn - s_tp; if (k > n) k = n; memcpy(d, s_t + s_tp, k); d += k; n -= k; s_tp += k; } }
 void DecDCTout(void *img, int pal) { if (tira_rsp(img, pal * 4)) vira(img, pal * 4); else tira(img, pal * 4); pronto(); }
 /* para a ponte: d na memoria do jogo, na ordem dela (d em multiplo de 4) */

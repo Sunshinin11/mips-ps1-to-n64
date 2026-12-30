@@ -11,9 +11,15 @@ def geral(W): return ''.join('%08x' % _g(w) for w in W)  if len(W) < 2 else hash
 _M = (0xFFFFFFFF, 0xFFFF0000, 0xFC000000, 0)
 def resumo(W, M): return hashlib.blake2b(struct.pack('<%dI' % len(W), *(w & _M[m] for w, m in zip(W, M))), digest_size=7).hexdigest()
 
+def aprendidas(J):
+    """revisoes que nenhum SDK publico tem, aprendidas de jogos com decompilacao (aprende.py). Valem com qualquer versao da biblioteca"""
+    p = Path(__file__).with_name('marcas_mais.json')
+    if not p.exists(): return []
+    v = range(len(J['versoes'])); return [[r['c'], r['n'], r['m'], r['h'], r['nomes'], [J['libs'].index(r['lib']) * 32 + i for i in v], 1, [r['ordem']] * len(v)] for r in json.loads(p.read_text())]
+
 def reconhece(d, base):
     """({endereco: nome}, {biblioteca: versao}). So codigo que confere palavra por palavra ganha nome"""
-    J = json.loads(gzip.decompress(Path(__file__).with_name('marcas.json.gz').read_bytes())); W = struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]); I = collections.defaultdict(list)
+    J = json.loads(gzip.decompress(Path(__file__).with_name('marcas.json.gz').read_bytes())); J['marcas'] += aprendidas(J); W = struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]); I = collections.defaultdict(list)
     for r in J['marcas']: I[min(r[1], CHAVE), r[0]].append(r)
     H = []; tams = sorted({n for n, _ in I})
     for k, w in enumerate(W):
@@ -29,6 +35,12 @@ def reconhece(d, base):
         if r[1] >= 8:
             for lv in r[5]: P[lv >> 5][lv & 31] += r[1]
     ver = {l: max(c, key=lambda v: (c[v], v)) for l, c in P.items()}; bom = lambda r: any(ver.get(q >> 5) == q & 31 for q in r[5])
+    # biblioteca de que so se achou um pedacinho, igual a um pedaco de outra que o jogo usa de verdade: nao e ela
+    forca = lambda r: max(P[q >> 5][ver[q >> 5]] if q >> 5 in ver else 0 for q in r[5]); mais = collections.Counter()
+    for k, r in H:
+        f = forca(r)
+        for x in range(k, k + r[1]): mais[x] = max(mais[x], f)
+    H = [(k, r) for k, r in H if r[1] < 8 or forca(r) >= 64 or forca(r) * 8 >= max(mais[x] for x in range(k, k + r[1]))]
     # objeto grande se prova sozinho; pequeno (ha codigo de jogo igual por acaso) so vale encostado num que ja valeu, da mesma biblioteca
     H.sort(key=lambda x: (not bom(x[1]), -x[1][6], -x[1][1])); dono = {}; N = {}; pontas = collections.defaultdict(set); aceitos = []
     def aceita(k, r):
@@ -48,8 +60,18 @@ def reconhece(d, base):
             L = {q >> 5 for q in r[5]}; e = k + r[1]
             perto = L & pontas[k] or L & pontas[e] or W[k - 1:k] == (0,) and L & pontas[k - 1]
             if perto and bom(r) and aceita(k, r): mudou = True
-    desempata(H, aceitos, ver, N, base)
+    desempata(H, aceitos, ver, N, base); pela_chamada(H, aceitos, W, N, base)
     return N, {J['libs'][l]: J['versoes'][v] for l, v in ver.items() if any(True for k, r in H if bom(r))}
+
+# gemeas que so mudam na funcao que chamam: a ordem da biblioteca nem sempre decide, a chamada sim
+CHAMA = {'SpuRead': '_spu_Fr', 'SpuWrite': '_spu_Fw', 'CdSync': 'CD_sync', 'CdReady': 'CD_ready', 'CdFlush': 'CD_flush', 'CdDataSync': 'CD_datasync', 'CdGetSector': 'CD_getsector', 'CdGetSector2': 'CD_getsector2'}
+def pela_chamada(H, aceitos, W, N, base):
+    V = collections.defaultdict(set)
+    for k, r in H:
+        if len(r[4]) == 1: V[k, r[1]].add(r[4][0][1])
+    for k, r in aceitos:
+        for n in V[k, r[1]] if len(V[k, r[1]]) > 1 else ():
+            if n in CHAMA and any(w >> 26 == 3 and N.get(0x80000000 | (w & 0x3FFFFFF) << 2) == CHAMA[n] for w in W[k:k + r[1]]): N[base + k * 4] = n
 
 def desempata(H, aceitos, ver, N, base):
     """Objetos pequenos podem ser iguais palavra por palavra (CdFlush, CdSync e CdReady so mudam no endereco que chamam). O ligador da Sony poe os objetos

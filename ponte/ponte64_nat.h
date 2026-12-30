@@ -24,7 +24,7 @@
 #include "libmcx.h"
 #include "mcgui.h"
 #include "libgte.h"
-typedef struct { const char *nome; const uint32_t *orig, *ass; int n, na; const uint32_t *tab; uint8_t *cod; uint32_t t; } PtModulo;     /* tab, cod e t: so enquanto esta carregado */
+typedef struct { const char *nome; const uint32_t *orig, *ass; int n, na; const uint32_t *tab; uint8_t *cod; uint32_t t; bool fixo; } PtModulo;     /* tab, cod e t: so enquanto esta carregado. fixo: imagem sempre presente, com o codigo dentro do programa */
 typedef struct { uint32_t a, n; uint8_t *t; } PtCru;
 void pt_entra(Ps1Cpu *c, uint32_t *a, int n); void pt_sai(Ps1Cpu *c, uint32_t r, bool tem);
 void pt_traz(void *d, uint32_t a, const char *f, int tam, int n), pt_leva(uint32_t a, const void *d, const char *f, int tam, int n);       /* estruturas, campo a campo */

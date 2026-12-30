@@ -6,12 +6,12 @@ gera()       escreve ponte_nat.c: uma funcao de ligacao para cada nativa que o j
 import re, struct
 from pathlib import Path
 AQUI = Path(__file__).resolve().parent
-_A = {0x00: 'open', 0x01: 'lseek', 0x02: 'read', 0x03: 'write', 0x04: 'close', 0x05: 'ioctl', 0x06: 'exit', 0x0C: 'strtol', 0x0D: 'strtol', 0x0E: 'abs', 0x0F: 'abs', 0x10: 'atoi', 0x11: 'atoi', 0x13: '*setjmp', 0x14: '*longjmp', 0x15: 'strcat', 0x16: 'strncat', 0x17: 'strcmp', 0x18: 'strncmp',
+_A = {0x00: 'open', 0x01: 'lseek', 0x02: 'read', 0x03: 'write', 0x04: 'close', 0x05: 'ioctl', 0x06: 'exit', 0x09: 'putc', 0x0C: 'strtol', 0x0D: 'strtol', 0x0E: 'abs', 0x0F: 'abs', 0x10: 'atoi', 0x11: 'atoi', 0x13: '*setjmp', 0x14: '*longjmp', 0x15: 'strcat', 0x16: 'strncat', 0x17: 'strcmp', 0x18: 'strncmp',
       0x19: 'strcpy', 0x1A: 'strncpy', 0x1B: 'strlen', 0x1C: 'strchr', 0x1D: 'strrchr', 0x1E: 'strchr', 0x1F: 'strrchr', 0x20: 'strpbrk', 0x21: 'strspn', 0x22: 'strcspn', 0x23: 'strtok', 0x24: 'strstr', 0x25: 'toupper', 0x26: 'tolower', 0x27: 'bcopy', 0x28: 'bzero', 0x29: 'bcmp',
       0x2A: 'memcpy', 0x2B: 'memset', 0x2C: 'memmove', 0x2D: 'memcmp', 0x2E: 'memchr', 0x2F: 'rand', 0x30: 'srand', 0x31: 'qsort', 0x33: 'malloc', 0x34: 'free', 0x37: 'calloc', 0x38: 'realloc', 0x39: 'InitHeap', 0x3C: 'putchar', 0x3E: 'puts', 0x3F: 'printf', 0x41: 'LoadTest', 0x42: 'Load', 0x43: 'Exec',
       0x44: 'FlushCache', 0x49: 'GPU_cw', 0x70: '_bu_init', 0x71: '_96_init', 0x72: '_96_remove', 0x9C: 'SetConf', 0x9D: 'GetConf', 0x9F: 'SetMem', 0xA0: '_boot', 0xA1: 'SystemError', 0xAB: '_card_info', 0xAC: '_card_load', 0xAD: '_card_auto'}
 _B = {0x02: 'SetRCnt', 0x03: 'GetRCnt', 0x04: 'StartRCnt', 0x05: 'StopRCnt', 0x06: 'ResetRCnt', 0x07: 'DeliverEvent', 0x08: 'OpenEvent', 0x09: 'CloseEvent', 0x0A: 'WaitEvent', 0x0B: 'TestEvent', 0x0C: 'EnableEvent', 0x0D: 'DisableEvent', 0x0E: 'OpenTh', 0x0F: 'CloseTh', 0x10: 'ChangeTh', 0x12: 'InitPAD', 0x13: 'StartPAD',
-      0x14: 'StopPAD', 0x15: 'PAD_init', 0x16: 'PAD_dr', 0x17: 'ReturnFromException', 0x18: 'ResetEntryInt', 0x19: 'HookEntryInt', 0x20: 'UnDeliverEvent', 0x32: 'open', 0x33: 'lseek', 0x34: 'read', 0x35: 'write', 0x36: 'close', 0x37: 'ioctl', 0x38: 'exit', 0x3D: 'putchar', 0x3F: 'puts', 0x41: 'format', 0x42: 'firstfile',
+      0x14: 'StopPAD', 0x15: 'PAD_init', 0x16: 'PAD_dr', 0x17: 'ReturnFromException', 0x18: 'ResetEntryInt', 0x19: 'HookEntryInt', 0x20: 'UnDeliverEvent', 0x32: 'open', 0x33: 'lseek', 0x34: 'read', 0x35: 'write', 0x36: 'close', 0x37: 'ioctl', 0x38: 'exit', 0x3B: 'putc', 0x3D: 'putchar', 0x3F: 'puts', 0x41: 'format', 0x42: 'firstfile',
       0x43: 'nextfile', 0x44: 'rename', 0x45: 'erase', 0x46: 'undelete', 0x4A: 'InitCARD', 0x4B: 'StartCARD', 0x4C: 'StopCARD', 0x4E: '_card_write', 0x4F: '_card_read', 0x50: '_new_card', 0x51: 'Krom2RawAdd', 0x53: 'Krom2RawAdd2', 0x54: '_get_errno', 0x55: '_get_error', 0x56: 'GetC0Table', 0x57: 'GetB0Table', 0x58: '_card_chan',
       0x5B: 'ChangeClearPAD', 0x5C: '_card_status', 0x5D: '_card_wait'}
 _C = {0x02: 'SysEnqIntRP', 0x03: 'SysDeqIntRP', 0x0A: 'ChangeClearRCnt'}
@@ -147,13 +147,14 @@ def gera(usadas, imgs, cfg):
         t = liga(n, F, T) if n in F else None
         if t: S.append(t)
     a, b = direto('\n'.join(S[2:])); S = S[:2] + [a, b]
-    M = []
+    M = []; sem = []      # sem: sempre presente e sem assinatura, ligada ja na partida
     for k, (nome, res, tab, orig, _) in enumerate(imgs):
-        if res: S.append('extern const uint32_t ps1aot_%s[];' % nome); continue
+        if res: S.append('extern const uint32_t ps1aot_%s[];' % nome)
         S.append('static const uint32_t o_%s[] = { %s };' % (nome, ', '.join('0x%08x' % x for x in orig))); ass = assina(k, imgs)
-        S.append('static const uint32_t s_%s[] = { %s };' % (nome, ', '.join('0x%08x, 0x%08x' % x for x in ass))); M.append('{ "%s", o_%s, s_%s, %d, %d }' % (nome, nome, nome, len(orig), len(ass)))
+        S.append('static const uint32_t s_%s[] = { %s };' % (nome, ', '.join('0x%08x, 0x%08x' % x for x in ass))); M.append('{ "%s", o_%s, s_%s, %d, %d%s }' % (nome, nome, nome, len(orig), len(ass), ', ps1aot_%s, (uint8_t *)ps1aot_%s, 0, true' % (nome, nome) if res else ''))
+        if res and not ass: sem.append(nome)
     S.append('PtModulo ponte_modulos[] = { %s };' % ', '.join(M + ['{ 0 }']))
-    S.append('const uint32_t *const ponte_residentes[] = { %s };' % ', '.join(['ps1aot_%s' % n for n, r, *_ in imgs if r] + ['0']))
+    S.append('const uint32_t *const ponte_residentes[] = { %s };' % ', '.join(['ps1aot_%s' % n for n in sem] + ['0']))
     S.append('const char ponte_exe[] = "%s"; const uint32_t ponte_entrada = 0x%08x, ponte_pilha = 0x%08x;' % (cfg.get('exe', ''), cfg.get('entrada', 0), cfg.get('pilha', 0x801FFF00)))
     r = cfg.get('ritmo') or {}; S.append('const int ponte_ritmo = %d, ponte_seguidos = %d;' % (r.get('telas_por_quadro', 2) if r.get('desenho') else 0, r.get('seguidos', 4)))
     S.append('const uint32_t ponte_contador[] = { %s };' % ', '.join(['0x%08x' % x for x in sorted(cfg.get('contador', []))] + ['0']))

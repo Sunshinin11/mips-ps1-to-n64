@@ -78,7 +78,17 @@ O `.dfs` do port precisa depender de `$(KIT_DADOS)`:
 $(BUILD_DIR)/jogo.dfs: $(KIT_DADOS)
 ```
 
-Compile com `-DPONTE_MEDE` para ver no log quantos quadros o jogo entregou a cada 5 segundos e quanto do tempo foi em espera, avisos de tela, lista de desenho e fim do desenho.
+Compile com `-DPONTE_MEDE` para ver no log quantos quadros o jogo entregou a cada 5 segundos e quanto do tempo foi em espera, avisos de tela, lista de desenho e fim do desenho. Com `-DPONTE_OLHA=0x8003C734,0x80073060`, o log mostra o valor desses endereços do jogo sempre que um deles muda.
+
+## Biblioteca que o tradutor não reconhece
+
+Há jogos com uma revisão da biblioteca da Sony que não está em nenhum SDK público. Se o jogo tem decompilação, `aprende.py` ensina essa revisão ao kit, e os outros jogos que a usam passam a ser reconhecidos:
+
+```bash
+python3 ponte/aprende.py EXECUTAVEL SIMBOLOS LIBGPU 0x80012434 0x80015138
+```
+
+Os endereços são o começo e o fim do objeto da biblioteca. Só ficam guardados o tamanho, um hash e os nomes, em `marcas_mais.json`: nenhum código.
 
 ## Ritmo: a velocidade do PS1 mesmo quando o desenho nao acompanha
 

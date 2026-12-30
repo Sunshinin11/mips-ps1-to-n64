@@ -43,6 +43,9 @@ A StartGUN StartGUN i
 A VSyncCallbacks !
 A CheckCallback CheckCallback i
 A DMACallback !
+A InterruptCallback !
+A GetIntrMask !
+A SetIntrMask !
 A ResetCallback ResetCallback i
 A StopCallback StopCallback i
 A RestartCallback RestartCallback i
@@ -487,10 +490,10 @@ A Krom2RawAdd Krom2RawAdd i i
 A Krom2RawAdd2 Krom2RawAdd2 i i
 B rename bu_rename i z z
 B ioctl bu_ioctl i i i i
-A EnterCriticalSection EnterCriticalSection i
-A ExitCriticalSection ExitCriticalSection v
-A SwEnterCriticalSection SwEnterCriticalSection v
-A SwExitCriticalSection SwExitCriticalSection v
+A EnterCriticalSection !
+A ExitCriticalSection !
+A SwEnterCriticalSection !
+A SwExitCriticalSection !
 A InitCARD InitCARD v i
 A StartCARD StartCARD v
 A StopCARD StopCARD v

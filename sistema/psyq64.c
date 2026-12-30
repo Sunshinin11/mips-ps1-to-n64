@@ -15,7 +15,7 @@ typedef void (*CdlCB)(uint8_t, uint8_t *);
 enum { Setloc = 2, Play = 3, ReadN = 6, Stop = 8, Pause = 9, Setfilter = 13, Setmode = 14, GetlocL = 16, GetlocP = 17, ReadS = 27 };
 __attribute__((weak)) void cd64_toca(int lba, int arquivo, int canal) {}        /* o jogo pediu musica/fala deste setor; -1 = pare */
 __attribute__((weak)) int cd64_setor(void) { return -1; }                         /* em que setor a musica esta; -1 = nao toca */
-static int s_vid = -1, s_com; static int s_lba, s_arq, s_can; static bool s_lendo; static uint8_t s_modo; static CdlCB s_cs, s_cr, s_cl;
+static int s_vid = -1, s_com; static int s_lba, s_arq, s_can; static bool s_lendo, s_partiu; static uint32_t s_prox; static uint8_t s_modo; static CdlCB s_cs, s_cr, s_cl;
 static int bcd(int v) { return (v >> 4) * 10 + (v & 15); }
 static int pbcd(int v) { return (v / 10) << 4 | v % 10; }
 int CdPosToInt(const CdlLOC *p) { return (bcd(p->minute) * 60 + bcd(p->second)) * 75 + bcd(p->sector) - 150; }
@@ -33,12 +33,13 @@ CdlFILE *CdSearchFile(CdlFILE *f, const char *nome) {
 }
 int CdControl(uint8_t c, const uint8_t *p, uint8_t *r) {
     s_com = c; if (c == Play || c == ReadN || c == ReadS || c == Stop || c == Pause) s_vid = -1;
+    if (p && (c == Play || c == 0x15 || c == 0x16)) s_lba = CdPosToInt((const CdlLOC *)p);      /* CdlPlay, CdlSeekL e CdlSeekP com posicao: a libcd manda o CdlSetloc antes */
     switch (c) {
     case Setloc: if (p) s_lba = CdPosToInt((const CdlLOC *)p); break;
     case Setmode: if (p) s_modo = *p; break;
     case Setfilter: if (p) { s_arq = p[0]; s_can = p[1]; } break;
     case Play: cd64_toca(s_lba, -1, 0); break;
-    case ReadN: case ReadS: if (p) s_lba = CdPosToInt((const CdlLOC *)p); if (s_modo & 0x40) { s_lendo = false; s_vid = s_lba; cd64_toca(s_lba, s_modo & 8 ? s_arq : -1, s_modo & 8 ? s_can : -1); } else { s_lendo = true; } break;
+    case ReadN: case ReadS: if (p) s_lba = CdPosToInt((const CdlLOC *)p); if (s_modo & 0x40) { s_lendo = false; s_vid = s_lba; cd64_toca(s_lba, s_modo & 8 ? s_arq : -1, s_modo & 8 ? s_can : -1); } else { s_lendo = s_partiu = true; } break;
     case Stop: case Pause: if (!s_lendo) cd64_toca(-1, 0, 0); s_lendo = false; break;
     case GetlocL: case GetlocP: if (r) { int l = cd64_setor(); memset(r, 0, 8); CdIntToPos(l >= 0 ? l : s_lba, (CdlLOC *)(r + (c == GetlocP ? 5 : 0))); } break;
     }
@@ -55,7 +56,9 @@ int CdRead2(int modo) { s_modo = modo; return CdControl(ReadS, NULL, NULL); }
 /* leitura setor a setor: cada CdReady entrega o setor seguinte */
 static uint8_t s_set[12 + 2048] __attribute__((aligned(16))); static int s_pos = sizeof s_set;
 int CdReady(int m, uint8_t *r) { if (!s_lendo) return 0; CdlLOC l; memset(s_set, 0, 12); CdIntToPos(s_lba, &l); memcpy(s_set, &l, 3); s_set[3] = 2; s_set[6] = s_set[10] = 8; disco_setores(s_lba++, 1, s_set + 12); s_pos = s_modo & 0x20 ? 0 : 12;      /* modo de 2340 bytes: o cabecalho vem antes */ if (r) r[0] = CdStatus(); return 1; }     /* CdlDataReady */
-int CdGetSector(void *d, int pal) { int n = pal * 4; if (n > (int)sizeof s_set - s_pos) n = sizeof s_set - s_pos; memcpy(d, s_set + s_pos, n); s_pos += n; return 1; }
+/* aviso de que a transferencia do setor acabou (o do canal 3 do DMA): chega depois que o aviso de setor pronto volta, como no PS1 */
+static void (*s_cd)(void); static bool s_chegou; static void dado(void) { if (s_chegou) { s_chegou = false; if (s_cd) s_cd(); } }
+int CdGetSector(void *d, int pal) { int n = pal * 4; if (n > (int)sizeof s_set - s_pos) n = sizeof s_set - s_pos; memcpy(d, s_set + s_pos, n); s_pos += n; s_chegou = s_cd != NULL; return 1; }
 int CdDataSync(int m) { return 0; }
 CdlCB CdSyncCallback(CdlCB f) { CdlCB a = s_cs; s_cs = f; return a; }
 CdlCB CdReadyCallback(CdlCB f) { CdlCB a = s_cr; s_cr = f; return a; }
@@ -72,14 +75,21 @@ int CdReadFile(char *n, uint32_t *d, int nb) { CdlFILE f; if (!CdSearchFile(&f, 
 struct EXEC *CdReadExec(char *n) { debugf("psyq64: CdReadExec(%s): codigo do PS1 nao roda aqui; compile o modulo junto com o port\n", n); return NULL; }
 void CdReadBreak(void) { s_lendo = false; }
 int CdGetSector2(void *d, int pal) { return CdGetSector(d, pal); }
-void *CdDataCallback(void (*f)(void)) { return NULL; }
+void *CdDataCallback(void (*f)(void)) { s_cd = f; if (!f) s_chegou = false; return NULL; }
 void def_cbsync(uint8_t i, uint8_t *r) {}
 void def_cbready(uint8_t i, uint8_t *r) {}
 void def_cbread(uint8_t i, uint8_t *r) {}
 char *CdComstr(uint8_t c) { static char *n[] = { "CdlSync", "CdlNop", "CdlSetloc", "CdlPlay", "CdlForward", "CdlBackward", "CdlReadN", "CdlStandby", "CdlStop", "CdlPause", "CdlReset", "CdlMute", "CdlDemute", "CdlSetfilter", "CdlSetmode", "CdlGetparam", "CdlGetlocL", "CdlGetlocP", "?", "CdlGetTN", "CdlGetTD", "CdlSeekL", "CdlSeekP", "?", "?", "?", "?", "CdlReadS" }; return c < 28 ? n[c] : "none"; }
 char *CdIntstr(uint8_t i) { static char *n[] = { "NoIntr", "DataReady", "Complete", "Acknowledge", "DataEnd", "DiskError" }; return n[i < 6 ? i : 0]; }
 /* para jogos que leem dentro do CdReadyCallback: entrega ate n setores. Chame uma vez por quadro (150 setores/s no PS1 = 2 ou 3 por quadro; aqui pode ser mais) */
-void cd64_passo(int n) { uint8_t r[8]; while (n-- > 0 && s_lendo && s_cr) { CdReady(0, r); s_cr(1, r); } }
+/* n setores de uma vez; n = 0: na velocidade do leitor do PS1, pelo relogio (75 por segundo, ou 150 com CdlModeSpeed). Ha jogo que conta com isso: se o filme chega antes da hora, o fim dele passa da conta */
+void cd64_passo(int n) {
+    uint8_t r[8]; dado(); if (n > 0) { while (n-- > 0 && s_lendo && s_cr) { CdReady(0, r); s_cr(1, r); dado(); } return; }
+    for (int k = 0; k < 32 && s_lendo && s_cr; k++) {
+        uint32_t t = TICKS_READ(), passo = TICKS_PER_SECOND / (s_modo & 0x80 ? 150 : 75); if (s_partiu) { s_partiu = false; s_prox = t + passo; }
+        int32_t falta = TICKS_DISTANCE(t, s_prox); if (falta > 0) return; if (falta < -(int32_t)passo * 32) s_prox = t; s_prox += passo; CdReady(0, r); s_cr(1, r); dado();
+    }
+}
 #endif
 
 #ifndef SEM_PAD
@@ -161,7 +171,7 @@ int bu_rename(const char *a, const char *b) {      /* le, grava com o nome novo 
 static bool combina(const char *p, const char *s) { for (; *p; p++, s++) { if (*p == '*') return true; if (!*s || (*p != '?' && *p != *s)) return false; } return !*s; }
 static char s_pd[24];
 DIRENTRY *bu_nextfile(DIRENTRY *d) {
-    for (; s_li < s_ln; s_li++) if (combina(s_pd, s_ls[s_li].nome)) { memset(d, 0, sizeof *d); memcpy(d->name, s_ls[s_li].nome, 20); d->attr = 0x50; d->size = s_ls[s_li++].bytes; return d; }
+    for (; s_li < s_ln; s_li++) if (combina(s_pd, s_ls[s_li].nome)) { memset(d, 0, sizeof *d); memcpy(d->name, s_ls[s_li].nome, 20); /* attr fica 0: nome de 20 letras nao tem fim proprio, e o jogo le ate achar o zero */ d->size = s_ls[s_li++].bytes; return d; }
     return NULL;
 }
 DIRENTRY *bu_firstfile(const char *n, DIRENTRY *d) {

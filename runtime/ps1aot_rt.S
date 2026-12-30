@@ -208,6 +208,8 @@ ps1aot_setsp:
 	or    $29, $4, $0
 1:	jr    $31
 	nop
+	.globl ps1aot_rt_fim
+ps1aot_rt_fim:
 
 /* ---- laco de espera: o jogo esta parado lendo a memoria ate um aviso mudar alguma coisa. Guarda todos os registradores e chama ps1aot_gira.
  * O $ra do jogo chega em ps1aot_giro_ra, porque a chamada em si gasta o $ra. */
@@ -279,6 +281,8 @@ ps1aot_giro:
 	lw    $31, 28($29)
 	jr    $31
 	lw    $29, 24($29)
+	.globl ps1aot_giro_fim
+ps1aot_giro_fim:
 
 /* ---- setjmp e longjmp da BIOS, chamados direto pelo codigo do jogo: ra, sp, fp, s0-s7, gp */
 	.section .text.ps1aot_a_setjmp,"ax",@progbits
@@ -322,6 +326,8 @@ ps1aot_pilha_int: .space 16384
 ps1aot_pilha_int_fim: .space 64
 	.globl ps1aot_int_g
 ps1aot_int_g: .space 8
+	.globl ps1aot_tarde
+ps1aot_tarde: .space 4
 	.section .text.ps1aot_int,"ax",@progbits
 	.align 5
 	.globl ps1aot_int
@@ -338,7 +344,7 @@ ps1aot_int:
 	lui   $27, %hi(ps1aot_int_volta)
 	addiu $27, $27, %lo(ps1aot_int_volta)
 	subu  $27, $26, $27
-	sltiu $27, $27, 20
+	sltiu $27, $27, ps1aot_int_volta_fim - ps1aot_int_volta
 	bnez  $27, 2f
 	lui   $27, 0x8020
 	sltu  $27, $29, $27
@@ -355,12 +361,16 @@ ps1aot_int:
 1:	j     inthandler
 	nop
 3:	mfc0  $26, $8                  /* BadVAddr */
+	srl   $27, $26, 21             /* RAM do jogo com erro de endereco: base abaixo de 80000000 mais o deslocamento passou dela. No PS1 a conta e de 32 bits; o N64 faz em 64 */
+	xori  $27, $27, 0x400
+	beqz  $27, 4f
+	lui   $27, %hi(ps1aot_io_g)
 	srl   $26, $26, 12
 	lui   $27, 0x0001
 	ori   $27, $27, 0xF801
 	bne   $26, $27, 1b
 	lui   $27, %hi(ps1aot_io_g)
-	mfc0  $26, $14
+4:	mfc0  $26, $14
 	sw    $26, %lo(ps1aot_io_g)($27)
 	mfc0  $26, $13
 	sw    $26, %lo(ps1aot_io_g+4)($27)
@@ -374,10 +384,109 @@ ps1aot_int:
 	.align 5
 	.globl ps1aot_int_volta
 ps1aot_int_volta:
+	lui   $26, %hi(ps1aot_tarde)
+	lw    $26, %lo(ps1aot_tarde)($26)
+	bnez  $26, 5f
 	lui   $26, %hi(ps1aot_int_g)
 	lw    $29, %lo(ps1aot_int_g)($26)
 	lw    $26, %lo(ps1aot_int_g+4)($26)
 	jr    $26
+	nop
+/* A tela virou enquanto o jogo fazia a conta dele, e ps1aot_tarde pede os avisos agora, como a interrupcao do PS1. Ate ps1aot_int_volta_fim so $k0 e $sp mudam:
+ * outra interrupcao aqui recomeca do alto, com tudo o que e do jogo ainda no lugar. Depois a pilha ja e a do N64, e a interrupcao e comum. */
+5:	lui   $26, %hi(ps1aot_host_sp)
+	lw    $29, %lo(ps1aot_host_sp)($26)
+	addiu $29, $29, -352
+	sw    $1, 36($29)
+	sw    $2, 40($29)
+	sw    $3, 44($29)
+	sw    $4, 48($29)
+	sw    $5, 52($29)
+	sw    $6, 56($29)
+	sw    $7, 60($29)
+	sw    $8, 64($29)
+	sw    $9, 68($29)
+	sw    $10, 72($29)
+	sw    $11, 76($29)
+	sw    $12, 80($29)
+	sw    $13, 84($29)
+	sw    $14, 88($29)
+	sw    $15, 92($29)
+	sw    $16, 96($29)
+	sw    $17, 100($29)
+	sw    $18, 104($29)
+	sw    $19, 108($29)
+	sw    $20, 112($29)
+	sw    $21, 116($29)
+	sw    $22, 120($29)
+	sw    $23, 124($29)
+	sw    $24, 128($29)
+	sw    $25, 132($29)
+	sw    $30, 152($29)
+	sw    $31, 156($29)
+	lui   $26, %hi(ps1aot_int_g)
+	lw    $26, %lo(ps1aot_int_g)($26)
+	sw    $26, 24($29)
+	lui   $26, %hi(ps1aot_int_g)
+	lw    $26, %lo(ps1aot_int_g+4)($26)
+	sw    $26, 28($29)
+	lui   $26, %hi(ps1aot_tarde)
+	sw    $0, %lo(ps1aot_tarde)($26)
+	.globl ps1aot_int_volta_fim
+ps1aot_int_volta_fim:
+	mflo  $2
+	mfhi  $3
+	sw    $2, 164($29)
+	sw    $3, 168($29)
+	swc1  $f0, 172($29)
+	swc1  $f1, 176($29)
+	swc1  $f2, 180($29)
+	lui   $4, %hi(ps1aot_cpu)
+	addiu $4, $4, %lo(ps1aot_cpu)
+	lw    $5, 24($29)
+	sw    $5, GPR(29)($4)
+	jal   ps1aot_aviso
+	addiu $4, $29, 192             /* 160 bytes de rascunho */
+	lwc1  $f0, 172($29)
+	lwc1  $f1, 176($29)
+	lwc1  $f2, 180($29)
+	lw    $2, 164($29)
+	lw    $3, 168($29)
+	mtlo  $2
+	mthi  $3
+	lui   $4, %hi(ps1aot_int_g)    /* $sp e lugar do jogo voltam para onde a saida comum os procura */
+	lw    $2, 24($29)
+	lw    $3, 28($29)
+	sw    $2, %lo(ps1aot_int_g)($4)
+	sw    $3, %lo(ps1aot_int_g+4)($4)
+	lw    $1, 36($29)
+	lw    $2, 40($29)
+	lw    $3, 44($29)
+	lw    $4, 48($29)
+	lw    $5, 52($29)
+	lw    $6, 56($29)
+	lw    $7, 60($29)
+	lw    $8, 64($29)
+	lw    $9, 68($29)
+	lw    $10, 72($29)
+	lw    $11, 76($29)
+	lw    $12, 80($29)
+	lw    $13, 84($29)
+	lw    $14, 88($29)
+	lw    $15, 92($29)
+	lw    $16, 96($29)
+	lw    $17, 100($29)
+	lw    $18, 104($29)
+	lw    $19, 108($29)
+	lw    $20, 112($29)
+	lw    $21, 116($29)
+	lw    $22, 120($29)
+	lw    $23, 124($29)
+	lw    $24, 128($29)
+	lw    $25, 132($29)
+	lw    $30, 152($29)
+	lw    $31, 156($29)
+	j     ps1aot_int_volta
 	nop
 
 /* ---- acesso direto a um registrador do PS1: a excecao so anota onde foi e volta para ca, ja fora dela, com todos os registradores do jogo.
@@ -471,3 +580,5 @@ ps1aot_io:
 	lw    $1, 28($29)
 	jr    $1
 	lw    $29, 148($29)
+	.globl ps1aot_io_fim
+ps1aot_io_fim:

@@ -64,6 +64,13 @@ def main():
             s = [s] if isinstance(s, str) else s
             for k, f in enumerate(s): shutil.copy(os.path.join(aqui, f), q('originais', 'simbolos%d.txt' % k))
             j['ponte']['simbolos'] = ['originais/simbolos%d.txt' % k for k in range(len(s))]
+        # o executavel com que o jogo comeca: o SYSTEM.CNF do disco diz
+        pt = j['ponte'] = j['ponte'] if isinstance(j['ponte'], dict) else {}
+        if 'exe' not in pt:
+            c = q('filesystem/d/SYSTEM.CNF'); m = re.search(r'BOOT\s*=\s*cdrom:?[\\/]*([^;\s]+)', open(c, encoding='latin-1').read() if os.path.exists(c) else '', re.I)
+            if m: pt['exe'] = m.group(1).replace('\\', '/').upper()
+            elif os.path.exists(q('filesystem/d/PSX.EXE')): pt['exe'] = 'PSX.EXE'
+            else: sys.exit('nao achei no disco qual e o executavel do jogo: ponha "ponte": {"exe": "NOME"} no JSON')
         del j['disco']; grava(q('jogo.json'), json.dumps(j, indent=1, ensure_ascii=False) + '\n')
         for m in MOD: shutil.copytree(os.path.join(KIT, m), q('kit', m), ignore=shutil.ignore_patterns('__pycache__', '*.pyc', 'build'))
         for f in ('kit.mk', 'translate.py', 'ps1aot.py', 'LICENSE'):

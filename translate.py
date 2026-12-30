@@ -41,6 +41,42 @@ def find_gp(a, cover):
                 if j >> 16 == 0x279C: return ((i & 0xFFFF) << 16) + ((j & 0xFFFF ^ 0x8000) - 0x8000) & 0xFFFFFFFF
     return None
 
+def base_errada(d, b):
+    """endereco de carga que combina com o codigo, se o do JSON nao combina; None se esta certo. Quase todo alvo de jal e o comeco de uma funcao: abre pilha ou vem
+    logo depois de um jr $ra. Com a base errada os alvos caem no meio das funcoes, e uma outra distancia acerta quase todos"""
+    W = struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]); n = len(W)
+    A = {t for t in (0x80000000 | (w & 0x3FFFFFF) << 2 for w in W if w >> 26 == 3) if b <= t < b + len(d)}
+    if len(A) < 30: return None
+    ini = {k for k in range(2, n) if W[k] and (W[k] >> 16 == 0x27BD and W[k] & 0x8000 or W[k - 2] == 0x03E00008)}
+    conta = lambda x: sum((t - x >> 2) in ini for t in A); agora = conta(b)
+    if agora * 2 > len(A): return None
+    v, x = max((conta(b + k), b + k) for k in range(-4096, 4097, 4)); return x if v * 10 > len(A) * 7 else None
+
+def tira_dados(a, funcs, cover, keep, fora, aponta):
+    """tabelas e mapas que por acaso se leem como codigo. Codigo de verdade fica junto, e no meio dele sempre ha prova: uma funcao que abre pilha, que chama outra conhecida
+    ou que alguem de fora do pedaco chama. Pedaco isolado sem prova nenhuma, antes da primeira ou depois da ultima, e dado. Devolve o que saiu"""
+    L = sorted(funcs); fim = lambda f: f + funcs[f]; I = []
+    for f in L:
+        if I and (f - I[-1][1] < 64 and all(a.w(x) == 0 for x in range(I[-1][1], f, 4)) or f < I[-1][1]): I[-1][2].append(f); I[-1][1] = max(I[-1][1], fim(f))
+        else: I.append([f, fim(f), [f]])
+    J = {f: {a.target(x, a.w(x)) for x in range(f, fim(f), 4) if a.inimg(x) and a.w(x) >> 26 == 3} for f in L if f not in keep}; quem = {}
+    for f, s in J.items():
+        for t in s: quem.setdefault(t, set()).add(f)
+    def prova(f): return f in keep or f in fora or a.abre_pilha(f) or any(t in funcs and t != f for t in J[f]) or any(g != f for g in quem.get(f, ()))
+    P = [f for f in L if prova(f)]
+    if not P: return set()
+    sai = []
+    for p, q, fs in I:
+        if q <= P[0] or p > P[-1]: sai += [f for f in fs]
+        elif p < P[0]:                                             # colado no comeco do codigo: fica o que uma tabela aponta
+            for f in fs:
+                if f in aponta or f >= P[0]: break
+                sai.append(f)
+    for f in sai: del funcs[f]
+    fica = {x for f in funcs for x in range(f, fim(f), 4)}
+    if sai: print('%s: %d pedacos de dados que pareciam codigo ficaram de fora' % (a.n, len(sai)))
+    return cover - fica
+
 def main():
     if len(sys.argv) < 3: sys.exit(__doc__)
     extra = {}
@@ -62,6 +98,10 @@ def mexe_no_aparelho(a, funcs, keep, raizes):
             i = a.w(x); op, rs, rt, im = i >> 26, i >> 21 & 31, i >> 16 & 31, ((i & 0xFFFF) ^ 0x8000) - 0x8000
             if op in (2, 3): vai.add(a.target(x, i))
             if op == 15: alto[rt] = (i & 0xFFFF) << 16
+            elif op == 0x23 and rs in alto:                         # o endereco do aparelho pode estar guardado numa variavel
+                p = a.dado(alto[rs] + im & 0xFFFFFFFC)
+                if p is not None and 0x1F801000 <= p < 0x1F803000: R.setdefault(f, p)
+                if rt == rs: alto.pop(rt)
             elif rs in alto and op in (9, 13):
                 t = alto[rs] + im & 0xFFFFFFFF; vai.add(t)
                 if 0x1F801000 <= t < 0x1F803000: R.setdefault(f, t)
@@ -87,6 +127,16 @@ def passada(extra, novas):
     for n, (i, d, b, g, e) in imgs.items():                       # o arquivo e arredondado para setores: a sobra de zeros no fim pode cair em cima do lugar de outro modulo
         for o, x, c, *_ in imgs.values():
             if o is not i and b < c < b + len(d) and b + len(d) - c < 2048 and not any(d[c - b:]) and 'limit' not in i: i['limit'] = c
+    # dados do executavel (sons, por exemplo) guardados no lugar onde os modulos entram depois: o que o jogo chama ali e dos modulos, nao dele
+    for n, (i, d, b, *_) in imgs.items():
+        c = min((c for o, x, c, *_ in imgs.values() if not o.get('resident') and b < c < b + len(d)), default=None)
+        if not i.get('resident') or c is None or 'limit' in i: continue
+        J = [b + k for k in range(c - b & ~3, len(d) - 3, 4) if d[k:k + 4] == b'\x08\0\xe0\x03']; f = c
+        while J and J[0] - f < 4096: f = J.pop(0) + 8              # codigo de partida: roda uma vez e da lugar aos modulos
+        if len(J) < 4: i['limit'] = f; i['troca'] = (c, f); print('%s: de %08x em diante so ha dados, no lugar dos modulos' % (n, f))
+    for n, (i, d, b, *_) in imgs.items():
+        x = base_errada(d, b)
+        if x is not None: sys.exit('%s: o endereco de carga 0x%08x nao combina com o codigo; com 0x%08x as chamadas batem. Corrija "base"%s' % (n, b, x, ', ou comece o "corte" %d bytes depois (palavras a mais antes do modulo)' % (b - x) if 0 < b - x < 4096 else ''))
     pt = j.get('ponte'); usadas = set(); fichas = []; F = {}; so_dela = {n: {} for n in imgs}; nomes = {n: {} for n in imgs}
     if pt is not None:
         pt = pt if isinstance(pt, dict) else {}; F, _ = ponte.tabela(); S = {}
@@ -110,20 +160,22 @@ def passada(extra, novas):
     geral = native
     resident = max([b + len(d) for i, d, b, g, e in imgs.values() if i.get('resident')], default=0)
     Aot.modulos = pt is not None and any(not i.get('resident') for i, *_ in imgs.values())
-    achou = set(); bad = 0; todos = []; gte = {'gte': bool(j.get('gte')), 'gte_flag': bool(j.get('gte_flag'))}; ops = set()
-    for name, (i, data, base, gp, entry) in imgs.items():
+    Aot.outras = [(b, d) for i, d, b, *_ in imgs.values() if i.get('resident')]; gp_geral = None
+    achou = set(); bad = 0; todos = []; gte = {'gte': bool(j.get('gte', j.get('ponte') is not None)), 'gte_flag': bool(j.get('gte_flag'))}; ops = set()
+    for name, (i, data, base, gp, entry) in sorted(imgs.items(), key=lambda q: not q[1][0].get('resident')):      # as sempre presentes primeiro: os modulos usam o $gp delas
         if 'limit' in i: data = data[:num(i['limit']) - base]
         native = {**geral, **so_dela[name]}; nome_de = nomes[name]
-        a = Aot(name, data, base, gp, num(j.get('setsp')), resident, **gte); a.light = lambda sym: sym not in full; a.nomes = set(nome_de)
+        a = Aot(name, data, base, gp, num(j.get('setsp')), resident, **gte); a.light = lambda sym: sym not in full; a.nomes = set(nome_de); a.troca = i.get('troca')
         funcs = {}; cover = set(); keep = {t for t in native if a.inimg(t)}
         for t in keep: funcs[t] = 4; cover.update(range(t, t + 4, 4))
         seeds = set(entry) | {num(f) for f in i.get('functions', [])}
-        for o, d, *_ in imgs.values():
-            if o is not i: seeds |= calls(d)                       # chamadas vindas das outras imagens
+        # chamadas e ponteiros das outras imagens. O que cai dentro da propria imagem que cita e dela, mesmo que outro modulo use o mesmo endereco
+        vizinhas = [(d, c, o['troca'][0] if 'troca' in o else num(o['limit']) if 'limit' in o else c + len(d)) for o, d, c, *_ in imgs.values() if o is not i]      # "troca": o fim da imagem e dividido com os modulos
+        fora = {t for d, c, z in vizinhas for t in calls(d) if not c <= t < z and a.inimg(t) and t & 3 == 0}; seeds |= fora
         # funcoes citadas so em tabelas de dados: endereco para dentro desta imagem, logo depois do fim de outra funcao (jr $ra + delay slot)
         aponta = set()
         if j.get('ponteiros', True):
-            for o, d, *_ in imgs.values(): aponta.update(t for t in struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]) if t & 3 == 0 and a.inimg(t) and a.w(t))
+            for d, c, z in vizinhas + [(imgs[name][1], 0, 0)]: aponta.update(t for t in struct.unpack('<%dI' % (len(d) // 4), d[:len(d) & ~3]) if t & 3 == 0 and a.inimg(t) and not c <= t < z and a.w(t))
             seeds |= {t for t in aponta if a.comeca(t)}
         seeds = {t for t in seeds if a.inimg(t) and t & 3 == 0}; asked = set(entry) | {num(f) for f in i.get('functions', [])}
         reprova = set()
@@ -139,22 +191,25 @@ def passada(extra, novas):
                     if q > t and q in cover and any(a.w(x) == 0x03E00008 for x in range(t, t + f2[t], 4)): funcs.update(f2); cover.update(c2); new.append(t)
             if not new: break
             seeds = set()
+        cover -= tira_dados(a, funcs, cover, keep, fora | asked, aponta)
         # funcao que ficou dentro do pedaco de outra: chamada por jal, ou abre pilha logo depois de um fim. Precisa de entrada propria para valer por ponteiro
         dentro = {t for x in cover if a.inimg(x) and a.w(x) >> 26 == 3 for t in [a.target(x, a.w(x))]} | {x for x in cover if a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000 and (x == a.b + 4 or a.inimg(x - 8) and a.w(x - 8) == 0x03E00008)} | {x for x in aponta & cover if a.inimg(x - 8) and a.w(x - 8) == 0x03E00008}
         dentro |= {t for t in a.citadas(cover) & cover if a.abre_pilha(t)}      # engolida por uma funcao que nunca volta, e citada so por endereco (rotina de tela, por exemplo)
-        abre = {x for x in aponta & cover if a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000}; dentro |= abre
-        chamadas = {a.target(x, a.w(x)) for x in cover if a.inimg(x) and a.w(x) >> 26 == 3} | asked | aponta
+        de_fora = {t for t in fora & cover if a.comeca(t)}; dentro |= de_fora      # chamada so por outra imagem
+        abre = de_fora | {x for x in aponta & cover if a.w(x) >> 16 == 0x27BD and a.w(x) & 0x8000}; dentro |= abre
+        chamadas = {a.target(x, a.w(x)) for x in cover if a.inimg(x) and a.w(x) >> 26 == 3} | asked | aponta | de_fora
         for t in [t for t in funcs if t not in keep and t not in chamadas and a.w(t) >> 16 != 0x27BD]:      # dado que por acaso se le como codigo, colado no comeco de verdade: nao pode ganhar entrada
             x = next((y for y in range(t + 4, t + 20, 4) if y in abre), None)
             if x and not any(a.is_branch(a.w(y)) for y in range(t, x, 4)): funcs[x] = max(funcs.get(x, 0), t + funcs[t] - x); del funcs[t]
         for t in (asked | dentro) & cover - set(funcs) - keep:                       # entrada no meio de outra funcao
             z = max((f + n for f, n in funcs.items() if f <= t < f + n), default=0)
             if z: funcs[t] = z - t
-        if a.gp is None: a.gp = find_gp(a, cover)
+        if a.gp is None: a.gp = find_gp(a, cover) or gp_geral
+        if i.get('resident') and gp_geral is None: gp_geral = a.gp
         # uma funcao que nao se traduz sai da lista (com o motivo) e as outras seguem
         reason = {}
         while True:
-            b = Aot(name, data, base, a.gp, a.setsp, resident, **gte); b.light = a.light; at = None; meus = []
+            b = Aot(name, data, base, a.gp, a.setsp, resident, **gte); b.light = a.light; b.troca = a.troca; at = None; meus = []
             if j.get('rsp'): b.lacos = {}; b.pede_lacos = lambda q: pede_lacos(q, j['rsp'], S if pt is not None else {}, funcs, keep, len(todos), meus)
             try:
                 with contextlib.redirect_stderr(io.StringIO()): b.translate(funcs, keep, {t: native[t] for t in keep})

@@ -45,15 +45,21 @@ void pt_leva(uint32_t a, const void *d, const char *f, int tam, int n) {
     const uint8_t *o = d; for (; n > 0; n--, o += tam, a += tam) { int p = 0; for (const char *q = f; *q; q++) if (*q == 'w') { p = (p + 3) & ~3; uint32_t v = *(const uint32_t *)(o + p); if (a & 3) for (int k = 0; k < 4; k++) ps1_w8(a + p + k, v >> k * 8); else ps1_w32(a + p, v); p += 4; }
         else if (*q == 'h') { p = (p + 1) & ~1; uint16_t v = *(const uint16_t *)(o + p); if (a & 1) ps1_w8(a + p, v), ps1_w8(a + p + 1, v >> 8); else ps1_w16(a + p, v); p += 2; } else { ps1_w8(a + p, o[p]); p++; } }
 }
-static void troca(uint32_t a, uint32_t n) { uint32_t *p = (uint32_t *)a; for (n = (n + 3) / 4; n > 3; n -= 4, p += 4) { p[0] = __builtin_bswap32(p[0]); p[1] = __builtin_bswap32(p[1]); p[2] = __builtin_bswap32(p[2]); p[3] = __builtin_bswap32(p[3]); } for (; n; n--, p++) *p = __builtin_bswap32(*p); }
+/* o VR4300 nao tem instrucao de trocar bytes, e __builtin_bswap32 vira uma chamada por palavra: aqui vao duas palavras por vez, nos registradores de 64 bits */
+static inline uint32_t vira32(uint32_t v) { v = (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF); return v << 16 | v >> 16; }
+static void troca(uint32_t a, uint32_t n) {
+    uint32_t *p = (uint32_t *)a; n = (n + 3) / 4; if (n && a & 4) { *p = vira32(*p); p++; n--; }
+    uint64_t m = 0x00FF00FF00FF00FFull, w = 0x0000FFFF0000FFFFull, *q = (uint64_t *)p; __asm__("" : "+r"(m), "+r"(w));
+    #define DUAS(k) { uint64_t v = q[k]; v = (v & m) << 8 | (v >> 8 & m); q[k] = (v & w) << 16 | (v >> 16 & w); }
+    for (; n > 7; n -= 8, q += 4) { DUAS(0) DUAS(1) DUAS(2) DUAS(3) } for (; n > 1; n -= 2, q++) DUAS(0) if (n) *(uint32_t *)q = vira32(*(uint32_t *)q);
+}
 /* alinhado: troca no proprio lugar e destroca no fim, sem copia. Senao, copia */
 void *pt_cru(PtCru *c, uint32_t a, int n) { if ((int)n >= 64) tela64_dados();
     c->a = a; c->n = n; c->t = NULL; if (!a || n <= 0) { c->n = 0; return (void *)a; }
     if (!(a & 3)) { troca(a, n); return (void *)a; }
     c->t = malloc(n); assertf(c->t, "ponte: sem memoria para %d bytes", n); for (int i = 0; i < n; i++) c->t[i] = ps1_r8(a + i); return c->t;
 }
-static bool s_chegou;       /* entraram dados novos na memoria do jogo: pode ser codigo */
-void pt_cru_fim(PtCru *c, bool sai) { s_chegou |= sai && c->n >= 512; if (!c->n) return; if (!c->t) { troca(c->a, c->n); return; } if (sai) for (uint32_t i = 0; i < c->n; i++) ps1_w8(c->a + i, c->t[i]); free(c->t); }
+void pt_cru_fim(PtCru *c, bool sai) { if (!c->n) return; if (!c->t) { troca(c->a, c->n); return; } if (sai) for (uint32_t i = 0; i < c->n; i++) ps1_w8(c->a + i, c->t[i]); free(c->t); }
 const char *pt_texto(uint32_t a, char *b, int max) { if (!a) return NULL; int i = 0; while (i < max - 1 && (b[i] = ps1_r8(a + i))) i++; b[i] = 0; return b; }
 /* respostas que o jogo le por ponteiro ficam em memoria do N64, que ele tambem enxerga */
 static uint32_t lugar(int n) { static uint8_t m[2048] __attribute__((aligned(8))); static int p; n = (n + 7) & ~7; if (n > (int)sizeof m) return 0; if (p + n > (int)sizeof m) p = 0; p += n; return (uint32_t)(m + p - n); }
@@ -110,7 +116,7 @@ static void acha_uso(uint32_t *velhos, int n, const uint32_t *p, const uint32_t 
     for (; p < z; p++) if (*p - a < b - a) for (int i = 0; i < n; i++) if (velhos[i]) { PtModulo *m = &ponte_modulos[velhos[i] - 1]; if (*p - (uint32_t)m->cod < m->t) velhos[i] = 0; }
 }
 static void solta_modulos(void) {
-    uint32_t v[16]; int n = 0; for (int i = 0; ponte_modulos[i].nome && n < 16; i++) if (ponte_modulos[i].cod && !confere(&ponte_modulos[i])) v[n++] = i + 1;
+    uint32_t v[16]; int n = 0; for (int i = 0; ponte_modulos[i].nome && n < 16; i++) if (ponte_modulos[i].cod && !ponte_modulos[i].fixo && !confere(&ponte_modulos[i])) v[n++] = i + 1;
     if (!n) return;
     for (int i = 0; i < n; i++) { PtModulo *m = &ponte_modulos[v[i] - 1]; for (int k = 0; k < m->n; k++) if (ps1_r32(m->tab[k * 2]) == m->tab[k * 2 + 1]) ps1_w32(m->tab[k * 2], m->orig[k]); }
     uint8_t *q; int t; uint32_t aqui = (uint32_t)__builtin_frame_address(0) & ~7u, topo = 0x80000000u + get_memory_size();
@@ -128,26 +134,23 @@ static void carrega_modulo(PtModulo *m) {
     }
     data_cache_hit_writeback(q, q[1] + 16); inst_cache_hit_invalidate(q, q[1] + 16); m->tab = (uint32_t *)(base + q[2]); m->t = q[1] + 16; m->cod = (uint8_t *)q; ponte_info.carregados++;
 }
-static bool s_chegou;       /* entraram dados novos na memoria do jogo: pode ser codigo */
+/* liga o que esta na memoria do jogo. So roda quando ele chama uma funcao ainda nao ligada: ha jogo que soma o proprio codigo depois de carregar, e ate ali a memoria tem de estar como veio do disco */
 void ponte_liga(void) {
-    static int quente = 60, vez; if (s_chegou) quente = 60; bool tudo = quente > 0; if (quente) quente--;      /* sem leitura do disco ha um segundo: confere um pedaco por vez */
     static uint32_t *pri; static int np; if (!pri) { while (ponte_modulos[np].nome) np++; pri = malloc(np * 8 + 8); for (int i = 0; i < np; i++) { bool ok = ponte_modulos[i].n && ponte_modulos[i].na; pri[i * 2] = ok ? ponte_modulos[i].ass[0] : 0; pri[i * 2 + 1] = ok ? ponte_modulos[i].ass[1] : 0; } }
-    int ini = tudo ? 0 : vez, fim = tudo ? np : ini + 8 < np ? ini + 8 : np; vez = fim < np ? fim : 0;
-    for (int i = ini; i < fim; i++) {                                               /* a primeira palavra da assinatura de cada modulo, juntas: roda a cada tela */
+    for (int i = 0; i < np; i++) {                                                  /* a primeira palavra da assinatura de cada modulo, juntas */
         if (pri[i * 2] && ps1_r32(pri[i * 2]) != pri[i * 2 + 1]) continue;
         PtModulo *m = &ponte_modulos[i]; int n = m->n, k = 0; if (!n || !confere(m)) continue;
         if (!m->cod) carrega_modulo(m);
         const uint32_t *t = m->tab, *o = m->orig;
         if (ps1_r32(t[0]) == t[1] && ps1_r32(t[(n - 1) * 2]) == t[n * 2 - 1] && ps1_r32(t[n / 2 * 2]) == t[n / 2 * 2 + 1]) continue;       /* ja esta ligado */
         for (int f = 0; f < n; f++) if (ps1_r32(t[f * 2]) == o[f]) { ps1_w32(t[f * 2], t[f * 2 + 1]); k++; }
-        if (k) { ponte_info.modulos++; debugf("ponte: modulo %s: %d de %d funcoes, em %p\n", m->nome, k, n, m->cod + 16); }
+        if (k) { ponte_info.modulos++; debugf("ponte: modulo %s: %d de %d funcoes, em %p\n", m->nome, k, n, m->cod + (m->fixo ? 0 : 16)); }
     }
 }
-void ponte_liga_ja(void) { s_chegou = true; ponte_liga(); }
 /* ---------------------------------------------------------------- o que no PS1 acontecia sozinho, por interrupcao: anda sempre que o jogo chama a biblioteca ou espera parado num laco */
 volatile uint32_t ponte_vb;
 #define s_vb ponte_vb
-static uint32_t s_visto, s_ult; static uint32_t s_vcb[8]; static void vi(void) { s_vb++; } static void controles(void);
+static uint32_t s_visto, s_ult; static uint32_t s_vcb[8]; static void vi(void) { s_vb++; ps1aot_pede_aviso(); } static void controles(void);
 /* Ritmo ("ritmo" no JSON): quando o jogo atrasa, em vez de ficar em camera lenta ele roda a logica do quadro inteira e pula as funcoes que so desenham, a lista
  * e a troca de tela. O relogio do jogo (s_visto) pode ficar um pouco atras do de verdade (s_vb): cada quadro recebe as telas dele, e o que faltou e entregue
  * assim que o jogo se poe a esperar, sem esperar de verdade. */
@@ -171,23 +174,42 @@ static uint32_t s_med[4];
 #else
 #define MEDE(i, ...) do { __VA_ARGS__; } while (0)
 #endif
+/* a rotina de aviso era de um programa que ja saiu da memoria (um carregador, por exemplo)? No PS1 o programa seguinte limpa a tabela de interrupcoes ao comecar */
+static bool foi_embora(uint32_t f) {
+    uint32_t w = ps1_r32(f); if (w >= 0x80200000 && w < 0x80800000) return false; ponte_liga(); w = ps1_r32(f); if (w >= 0x80200000 && w < 0x80800000) return false;
+    for (const PtModulo *m = ponte_modulos; m->nome; m++) if (m->n && m->tab && f >= m->tab[0] && f <= m->tab[m->n * 2 - 2] && confere(m)) return false;      /* a imagem esta ai: falta traduzir a funcao, e traduzida() diz qual */
+    debugf("ponte: a rotina de aviso %08lx saiu da memoria com o programa dela\n", f); return true;
+}
 static void bomba(void) {
     if (s_bomba) return;
     /* aviso de tela que desenha (animacao de carga) pode custar mais que uma tela. No PS1 ele perdia a vez e o programa seguia; aqui, enquanto o jogo nao esta so esperando, o programa ganha o mesmo tempo que os avisos gastaram */
     static uint32_t fim, gasto; if (s_pesa && !s_espera && TICKS_DISTANCE(fim, TICKS_READ()) < (int32_t)gasto) return;
     uint32_t ini = TICKS_READ();
-    s_bomba = true; uint32_t n = telas_agora(); static uint32_t som_vb; if (ponte_ritmo && som_vb != s_vb) { som_vb = s_vb; if (som_passo) som_passo(0); } if (n || s_chegou) { ponte_liga(); s_chegou = false; } esvazia();
+    s_bomba = true; uint32_t n = telas_agora(); static uint32_t som_vb; if (ponte_ritmo && som_vb != s_vb) { som_vb = s_vb; if (som_passo) som_passo(0); } esvazia();
     if (n) {
 #ifdef PONTE_MEDE                                                                 /* make com -DPONTE_MEDE: quadros que o jogo entregou, no log, a cada 5 segundos */
         static uint32_t mv, mq, md; if (s_vb - mv >= 300) { debugf("ponte: %lu quadros (%lu desenhados) em %lu telas\n", ponte_info.quadros - mq, ponte_info.desenhados - md, s_vb - mv); debugf("ponte: de cada 100 de tempo, espera %lu, avisos %lu, lista %lu, fim do desenho %lu\n", s_med[0] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[1] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[2] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000)), s_med[3] / ((s_vb - mv) * (TICKS_PER_SECOND / 6000))); memset(s_med, 0, sizeof s_med); md = ponte_info.desenhados; mv = s_vb; mq = ponte_info.quadros; }
 #endif
+#ifdef PONTE_OLHA                 /* make com -DPONTE_OLHA=0x8003C734,0x80073060: o valor dessas palavras do jogo, no log, sempre que uma muda */
+        { static const uint32_t e[] = { PONTE_OLHA }; static uint32_t v[sizeof e / sizeof *e]; static bool ja; bool m = !ja; for (unsigned k = 0; k < sizeof e / sizeof *e; k++) { uint32_t w = ps1_r32(e[k]); m |= w != v[k]; v[k] = w; }
+          ja = true; if (m) { debugf("olha %lu:", s_vb); for (unsigned k = 0; k < sizeof e / sizeof *e; k++) debugf(" %lx", v[k]); debugf("\n"); } }
+#endif
+        bios64_passo();      /* contador que ja venceu avisa antes de a tela nova rearma-lo */
         s_visto += n; if (n > 8) n = 8; controles(); if (som_passo && !ponte_ritmo) som_passo(0); if (SsSeqCalledTbyT && seq_passo) SsSeqCalledTbyT();
         for (; n; n--) { ponte_info.telas++; for (const uint32_t *q = ponte_contador; *q; q++) ps1_w32(*q, s_visto - n + 1);      /* a conta de telas da libetc */
-            if (ponte_quadro) ponte_quadro(); DeliverEvent(0xF0000001, 2); if (!s_pesa || n == 1) { uint32_t t0 = TICKS_READ(); MEDE(1, for (int k = 0; k < 8; k++) if (s_vcb[k]) ponte_chama(s_vcb[k], 0, 0, 0, 0)); s_pesa = TICKS_DISTANCE(t0, TICKS_READ()) > TICKS_PER_SECOND / 120; } int q = C.setores ? C.setores : 3; ds64_passo(q); cd64_passo(q); }
+            if (ponte_quadro) ponte_quadro(); DeliverEvent(0xF0000001, 2); if (!s_pesa || n == 1) { uint32_t t0 = TICKS_READ(); MEDE(1, for (int k = 0; k < 8; k++) if (s_vcb[k] && foi_embora(s_vcb[k])) s_vcb[k] = 0; else if (s_vcb[k]) ponte_chama(s_vcb[k], 0, 0, 0, 0)); s_pesa = TICKS_DISTANCE(t0, TICKS_READ()) > TICKS_PER_SECOND / 120; } int q = C.setores ? C.setores : 3; ds64_passo(q); cd64_passo(C.setores); }
     } else if (som_enche) som_enche();
-    bios64_passo(); esvazia(); s_bomba = false; fim = TICKS_READ(); gasto = TICKS_DISTANCE(ini, fim);
+    uint32_t t1 = TICKS_READ(); bios64_passo(); if (TICKS_DISTANCE(t1, TICKS_READ()) > TICKS_PER_SECOND / 120) s_pesa = true; esvazia(); s_bomba = false; fim = TICKS_READ(); gasto = TICKS_DISTANCE(ini, fim);
 }
-void ps1aot_gira(void) { if (s_fundo) return; s_espera = true; MEDE(0, bomba()); s_espera = false; }      /* ps1aot.py: o jogo esta num laco que so le memoria, esperando um aviso mudar alguma coisa */
+/* a tela virou no meio de uma conta do jogo: os avisos entram ali mesmo, como a interrupcao do PS1 (runtime/ps1aot_rt.S). As contas 3D guardam registradores numa area fixa, que um aviso tambem pode usar */
+extern uint32_t gte64_salva[24] __attribute__((weak));
+static bool s_critica;       /* entre EnterCriticalSection e ExitCriticalSection nenhum aviso entra a forca */
+void ps1aot_aviso(uint32_t *r) { if (s_fundo || s_bomba || s_critica) return; if (gte64_salva) memcpy(r, gte64_salva, 96); bomba(); if (gte64_salva) memcpy(gte64_salva, r, 96); }
+extern uint32_t ps1aot_solta[];
+void ps1aot_gira(void) {
+    /* parada de proposito dentro de um aviso: no PS1 so uma falha de tempo leva ate ali, e nada mais tiraria o jogo dela */
+    if (s_bomba) { static bool dito; if (!dito) debugf("ponte: o jogo parou de proposito dentro de um aviso (%08lx); volta e segue\n", ps1aot_cpu.gpr[29]); dito = true; ps1aot_solta[0] = 1; return; }
+    if (s_fundo) return; s_espera = true; MEDE(0, bomba()); s_espera = false; }      /* ps1aot.py: o jogo esta num laco que so le memoria, esperando um aviso mudar alguma coisa */
 void pt_entra(Ps1Cpu *c, uint32_t *a, int n) { s_fundo++; for (int i = 0; i < n; i++) a[i] = i < 4 ? c->gpr[4 + i] : ps1_r32(c->gpr[29] + i * 4); }
 void pt_sai(Ps1Cpu *c, uint32_t r, bool tem) { s_fundo--; if (!s_fundo) { uint32_t v = c->gpr[2]; bomba(); c->gpr[2] = v; } if (tem) c->gpr[2] = r; }
 #define A(n) uint32_t a[n]; pt_entra(c, a, n)
@@ -197,13 +219,19 @@ void pt_sai(Ps1Cpu *c, uint32_t r, bool tem) { s_fundo--; if (!s_fundo) { uint32
 static uint32_t s_dcb, s_env[23], s_dis[5]; static int s_dbg, s_rev, s_fil; static uint32_t s_pos; 
 static Ret ret(uint32_t a) { return (Ret){ (int16_t)ps1_r16(a), (int16_t)ps1_r16(a + 2), (int16_t)ps1_r16(a + 4), (int16_t)ps1_r16(a + 6) }; }
 static void copia(uint32_t *d, uint32_t a, int n) { for (int i = 0; i < n; i++) d[i] = ps1_r32(a + i * 4); }
+/* ha jogo que, a cada tela, cancela o desenho e manda a mesma lista de novo enquanto calcula a cena seguinte. No PS1 quem redesenha e o aparelho, de graca;
+ * aqui seria a CPU, para chegar na mesma imagem: a repeticao, dentro de um aviso e sem nada mudado no meio, fica de fora */
+static uint32_t s_repete; static bool s_cancelou;
+#define MUDOU() (s_repete = 0)
 static void ambiente(uint32_t e) {
+    MUDOU();
     copia(s_env, e, 23); Ambiente a = { .clip = ret(e), .ox = ps1_r16(e + 8), .oy = ps1_r16(e + 10), .janela = ret(e + 12), .pagina = ps1_r16(e + 20), .limpa = ps1_r8(e + 24), .r = ps1_r8(e + 25), .g = ps1_r8(e + 26), .b = ps1_r8(e + 27) }; tela64_ambiente(&a);
 }
 /* estes dois a Sony limita ao tamanho da memoria de video, que so o ResetGraph dela sabe. Os numeros do pacote sao os do original */
 static int beira(int v, int m) { return v < 0 ? 0 : v > m ? m : v; }
 static uint32_t ponta(int op, int x, int y) { return (uint32_t)op << 24 | beira((int16_t)y, 511) << 10 | beira((int16_t)x, 1023); }
 static void area(uint32_t p, const Ret *r) { ps1_w32(p + 4, ponta(0xE3, r->x, r->y)); ps1_w32(p + 8, ponta(0xE4, r->x + r->w - 1, r->y + r->h - 1)); }
+static bool repetida(uint32_t p) { bool r = s_bomba && s_cancelou && p == s_repete; s_cancelou = false; s_repete = s_bomba ? p : 0; return r; }
 static void lista(uint32_t p) { MEDE(2, tela64_lista((const uint32_t *)p)); poe(s_dcb, 0, 0, 0, NULL); }
 N(SetDrawArea) { A(2); Ret r = ret(a[1]); ps1_w8(a[0] + 3, 2); area(a[0], &r); NADA; }
 N(SetDrawEnv) {
@@ -213,18 +241,18 @@ N(SetDrawEnv) {
     if (ps1_r8(e + 24)) { ps1_w32(p + 28, 0x60000000u | ps1_r8(e + 27) << 16 | ps1_r8(e + 26) << 8 | ps1_r8(e + 25)); ps1_w32(p + 32, (uint32_t)(r.y - oy) << 16 | ((r.x - ox) & 0xFFFF)); ps1_w32(p + 36, (uint32_t)beira(r.h, 511) << 16 | beira(r.w, 1023)); n = 9; }
     ps1_w8(p + 3, n); NADA;
 }
-N(ResetGraph) { A(1); s_fn = 0; if ((a[0] & 7) != 1) s_dcb = 0; SAI(0); } N(SetGraphDebug) { A(1); int v = s_dbg; s_dbg = a[0]; SAI(v); } N(GetGraphDebug) { A(1); SAI(s_dbg); } N(GetGraphType) { A(1); SAI(0); }
+N(ResetGraph) { A(1); s_fn = 0; s_cancelou = (a[0] & 7) == 1; if ((a[0] & 7) != 1) s_dcb = 0; SAI(0); } N(SetGraphDebug) { A(1); int v = s_dbg; s_dbg = a[0]; SAI(v); } N(GetGraphDebug) { A(1); SAI(s_dbg); } N(GetGraphType) { A(1); SAI(0); }
 N(SetGraphReverse) { A(1); int v = s_rev; s_rev = a[0]; SAI(v); } N(SetGraphQueue) { A(1); int v = s_fil; s_fil = a[0]; SAI(v); } N(SetDispMask) { A(1); tela64_apaga(!a[0]); NADA; }
 N(DrawSync) { A(1); if (!a[0]) MEDE(3, tela64_espera()); SAI(0); } N(DrawSyncCallback) { A(1); uint32_t v = s_dcb; s_dcb = a[0]; SAI(v); }
-N(ClearImage) { A(4); Ret r = ret(a[0]); tela64_pinta(&r, a[1], a[2], a[3]); SAI(0); } N(ClearImage2) { pt_ClearImage(c); }
-N(LoadImage) { A(2); Ret r = ret(a[0]); if (PULADO() && r.w >= 256 && r.h >= 200 && tela64_e_tela(&r)) { SAI(0); return; } tela64_carrega_solta(&r, (void *)a[1], TM_PALAVRA); poe(s_dcb, 0, 0, 0, NULL); SAI(0); } N(LoadImage2) { pt_LoadImage(c); }
+N(ClearImage) { A(4); MUDOU(); Ret r = ret(a[0]); tela64_pinta(&r, a[1], a[2], a[3]); SAI(0); } N(ClearImage2) { pt_ClearImage(c); }
+N(LoadImage) { A(2); MUDOU(); Ret r = ret(a[0]); if (PULADO() && r.w >= 256 && r.h >= 200 && tela64_e_tela(&r)) { SAI(0); return; } tela64_carrega_solta(&r, (void *)a[1], TM_PALAVRA); poe(s_dcb, 0, 0, 0, NULL); SAI(0); } N(LoadImage2) { pt_LoadImage(c); }
 N(StoreImage) { A(2); Ret r = ret(a[0]); tela64_guarda(&r, (void *)a[1], TM_PALAVRA); SAI(0); } N(StoreImage2) { pt_StoreImage(c); }
-N(MoveImage) { A(3); Ret r = ret(a[0]); tela64_move(&r, a[1], a[2]); SAI(0); } N(MoveImage2) { pt_MoveImage(c); }
+N(MoveImage) { A(3); MUDOU(); Ret r = ret(a[0]); tela64_move(&r, a[1], a[2]); SAI(0); } N(MoveImage2) { pt_MoveImage(c); }
 N(ClearOTag) { A(2); uint32_t *o = (uint32_t *)a[0]; int n = a[1]; for (int i = 0; i < n - 1; i++) o[i] = (uint32_t)&o[i + 1] & 0xFFFFFF; if (n > 0) o[n - 1] = 0xFFFFFF; SAI(a[0]); }
 N(ClearOTagR) { A(2); uint32_t *o = (uint32_t *)a[0]; for (int i = (int)a[1] - 1; i > 0; i--) o[i] = (uint32_t)&o[i - 1] & 0xFFFFFF; o[0] = 0xFFFFFF; SAI(a[0]); }
-N(DrawOTag) { A(1); if (PULADO()) poe(s_dcb, 0, 0, 0, NULL); else lista(a[0]); NADA; } N(DrawOTag2) { pt_DrawOTag(c); } N(DrawOTagIO) { pt_DrawOTag(c); } N(DrawPrim) { A(1); uint32_t t = ps1_r32(a[0]); ps1_w32(a[0], t | 0xFFFFFF); tela64_copia = true; lista(a[0]); tela64_copia = false; ps1_w32(a[0], t); NADA; }
+N(DrawOTag) { A(1); if (repetida(a[0]) || PULADO()) poe(s_dcb, 0, 0, 0, NULL); else lista(a[0]); NADA; } N(DrawOTag2) { pt_DrawOTag(c); } N(DrawOTagIO) { pt_DrawOTag(c); } N(DrawPrim) { A(1); uint32_t t = ps1_r32(a[0]); ps1_w32(a[0], t | 0xFFFFFF); tela64_copia = true; lista(a[0]); tela64_copia = false; ps1_w32(a[0], t); NADA; }
 N(DrawOTagEnv) { A(2); ambiente(a[1]); if (PULADO()) poe(s_dcb, 0, 0, 0, NULL); else lista(a[0]); NADA; } N(PutDrawEnv) { A(1); ambiente(a[0]); SAI(a[0]); } N(GetDrawEnv) { A(1); for (int i = 0; i < 23; i++) ps1_w32(a[0] + i * 4, s_env[i]); SAI(a[0]); } N(GetDrawEnv2) { pt_GetDrawEnv(c); }
-N(PutDispEnv) { A(1); Ret r = ret(a[0]); copia(s_dis, a[0], 5); if (ps1_r8(a[0] + 17)) tela64_mostra24(&r); else tela64_mostra(&r); ponte_info.quadros++; ritmo_quadro(); if (!(s_este & 1)) ponte_info.desenhados++; SAI(a[0]); } N(GetDispEnv) { A(1); for (int i = 0; i < 5; i++) ps1_w32(a[0] + i * 4, s_dis[i]); SAI(a[0]); }
+N(PutDispEnv) { A(1); MUDOU(); Ret r = ret(a[0]); copia(s_dis, a[0], 5); if (ps1_r8(a[0] + 17)) tela64_mostra24(&r); else tela64_mostra(&r); ponte_info.quadros++; ritmo_quadro(); if (!(s_este & 1)) ponte_info.desenhados++; SAI(a[0]); } N(GetDispEnv) { A(1); for (int i = 0; i < 5; i++) ps1_w32(a[0] + i * 4, s_dis[i]); SAI(a[0]); }
 N(GetODE) { A(1); SAI(s_vb & 1); } N(IsIdleGPU) { A(1); SAI(0); } N(BreakDraw) { A(1); SAI(0); } N(ContinueDraw) { A(2); if (a[0]) lista(a[0]); if (a[1]) lista(a[1]); NADA; }
 /* ---------------------------------------------------------------- quadro */
 N(VSync) {
@@ -232,8 +260,8 @@ N(VSync) {
     tela64_vsync(); volatile uint32_t *rel = ponte_ritmo ? (volatile uint32_t *)&s_visto : &s_vb; uint32_t alvo = m ? s_ult + m : *rel + 1, h; s_fundo--; s_espera = true; MEDE(0, do { bomba(); if (som_enche) som_enche(); } while ((int32_t)(*rel - alvo) < 0)); s_espera = false; s_fundo++; h = TICKS_DISTANCE(s_pos, TICKS_READ()) / (TICKS_PER_SECOND / 15734); s_pos = TICKS_READ(); s_ult = *rel; SAI(h);
 }
 N(VSyncCallbacks) { A(2); uint32_t v = 0; if (a[0] < 8) { v = s_vcb[a[0]]; s_vcb[a[0]] = a[1]; } SAI(v); } N(VSyncCallback) { A(1); uint32_t v = s_vcb[4]; s_vcb[4] = a[0]; SAI(v); }
-extern int DecDCTinCallback(void (*f)(void)), DecDCToutCallback(void (*f)(void)) FRACA; static uint32_t s_dma[7];
-N(DMACallback) { A(2); uint32_t v = 0, k = a[0]; if (k < 7) { v = s_dma[k]; s_dma[k] = a[1]; void *f = pt_volta('v', a[1]); if (k == 0) DecDCTinCallback(f); if (k == 1 && DecDCToutCallback) DecDCToutCallback(f); if (k == 2) s_dcb = a[1]; } SAI(v); }
+extern int DecDCTinCallback(void (*f)(void)), DecDCToutCallback(void (*f)(void)) FRACA; extern void *CdDataCallback(void (*f)(void)) FRACA; static uint32_t s_dma[7];
+N(DMACallback) { A(2); uint32_t v = 0, k = a[0]; if (k < 7) { v = s_dma[k]; s_dma[k] = a[1]; void *f = pt_volta('v', a[1]); if (k == 0) DecDCTinCallback(f); if (k == 1 && DecDCToutCallback) DecDCToutCallback(f); if (k == 2) s_dcb = a[1]; if (k == 3 && CdDataCallback) CdDataCallback(f); } SAI(v); }
 /* ---------------------------------------------------------------- linhas de execucao: a pilha do jogo e a que ele pediu; a do C e uma do N64 */
 static struct { uint32_t pc, sp; } s_th[8]; static int s_eu;
 static long linha(void) { int i = s_eu; s_fundo = 0; traduzida(s_th[i].pc); ps1aot_call(s_th[i].pc, s_th[i].sp, 0, 0, 0, 0); debugf("ponte: a linha %d voltou da propria funcao\n", i); s_eu = 0; return 0; }
@@ -263,13 +291,15 @@ N(StFreeRing) { A(1); SAI(StFreeRing((unsigned long *)a[0])); }
 /* ---------------------------------------------------------------- imagem comprimida: a entrada so diz o tamanho depois de aberta */
 extern void mdec64_lista_ps1(const void *buf, int modo), mdec64_tira_ps1(void *d, int pal), mdec64_protege(const void *d, int n);
 int pt_tira(uint32_t a, int n) { mdec64_protege((void *)(a & ~3), n + 4); return n; }
-static void vlc(uint32_t *a) {      /* no proprio lugar: a entrada vai para a ordem do disco e volta, e a saida so troca as meias palavras */
+static void vlc(uint32_t *a) {      /* alinhada e sem entrada e saida se cruzando: direto na memoria do jogo. Senao, por uma copia */
     uint32_t pal = ps1_r16(a[0]), n = pal * 8 + 64, z = pal * 4 + 4; if (a[0] >= 0x80000000 && a[0] < 0x80200000 && a[0] + n > 0x80200000) n = 0x80200000 - a[0];
     if (a[0] < a[1] && a[0] + n > a[1]) n = (a[1] - a[0]) & ~3;       /* o tamanho da entrada e estimado por cima; ela nunca passa do comeco da saida */
-    bool junto = (a[0] | a[1]) & 3 || (a[0] < a[1] + z && a[1] < a[0] + n); uint8_t *b = junto ? malloc(n) : (uint8_t *)a[0]; assertf(b, "ponte: sem memoria para a imagem (%lu KB)", (unsigned long)n / 1024);
-    if (junto) { if (a[0] & 3) for (uint32_t i = 0; i < n; i++) b[i] = ps1_r8(a[0] + i); else { memcpy(b, (void *)a[0], n & ~3); troca((uint32_t)b, n & ~3); } } else troca(a[0], n);
+    extern int mdec64_vlc_ps1(const void *bs, void *buf);
+    bool junto = (a[0] | a[1]) & 3 || (a[0] < a[1] + z && a[1] < a[0] + n); if (!junto) { a[0] = mdec64_vlc_ps1((void *)a[0], (void *)a[1]); return; }
+    uint8_t *b = malloc(n); assertf(b, "ponte: sem memoria para a imagem (%lu KB)", (unsigned long)n / 1024);
+    { if (a[0] & 3) for (uint32_t i = 0; i < n; i++) b[i] = ps1_r8(a[0] + i); else { memcpy(b, (void *)a[0], n & ~3); troca((uint32_t)b, n & ~3); } }
     uint32_t *o = (uint32_t *)(a[1] & ~3); int r = DecDCTvlc(b, o); for (uint32_t i = 1; i < z / 4; i++) o[i] = o[i] >> 16 | o[i] << 16;       /* o cabecalho (tamanho, 0x3800) ja esta na ordem do PS1 */
-    if (junto) free(b); else troca(a[0], n); a[0] = r;
+    free(b); a[0] = r;
 }
 N(DecDCTvlc) { A(2); vlc(a); SAI(a[0]); } N(DecDCTvlc2) { A(3); vlc(a); SAI(a[0]); } N(DecDCTin) { A(2); mdec64_lista_ps1((void *)a[0], a[1]); NADA; }
 N(DecDCTout) { A(2); mdec64_protege((void *)(a[0] & ~3), a[1] * 4 + 4); if (a[0] & 3) { PtCru q; void *p = pt_cru(&q, a[0], a[1] * 4); DecDCTout(p, a[1]); pt_cru_fim(&q, true); } else mdec64_tira_ps1((void *)a[0], a[1]); NADA; }
@@ -322,7 +352,13 @@ N(printf) {
         um[i++] = *p; um[i] = 0; if (!*p) break; char t[128]; if (*p == '%') l[n++] = '%'; else if (*p == 's') n += snprintf(l + n, sizeof l - n, um, pt_texto(a[k & 15], t, sizeof t) ? t : "<NULL>"), k++; else n += snprintf(l + n, sizeof l - n, um, a[k++ & 15]); if (n > 255) n = 255; p++; }
     l[n] = 0; debugf("%s", l); SAI(n);
 }
-N(puts) { A(1); char b[256]; if (a[0]) debugf("%s", pt_texto(a[0], b, sizeof b)); SAI(1); } N(putchar) { A(1); debugf("%c", (int)a[0]); SAI(a[0]); } N(exit) { A(1); assertf(0, "o jogo pediu para sair (%d)", (int)a[0]); }
+N(puts) { A(1); char b[256]; if (a[0]) debugf("%s", pt_texto(a[0], b, sizeof b)); SAI(1); } N(EnterCriticalSection) { bool v = s_critica; s_critica = true; c->gpr[2] = !v; } N(ExitCriticalSection) { A(1); s_critica = false; NADA; } N(SwEnterCriticalSection) { s_critica = true; } N(SwExitCriticalSection) { A(1); s_critica = false; NADA; }
+/* rotinas de interrupcao do proprio jogo: 0 = tela, 4 a 6 = contadores. CD, GPU, DMA e som avisam pelas funcoes da biblioteca de cada um */
+extern void (*bios64_contador)(int c); static uint32_t s_icb[11], s_imask = 0x7FF;
+static void contador(int c) { if (s_icb[4 + c] && s_imask >> (4 + c) & 1) ponte_chama(s_icb[4 + c], 0, 0, 0, 0); }
+N(InterruptCallback) { A(2); uint32_t k = a[0], v = 0; if (k < 11) { v = s_icb[k]; s_icb[k] = a[1]; bios64_contador = contador; } if (a[1] && (k == 0 ? false : k < 4 || k > 6)) debugf("ponte: InterruptCallback(%lu): o kit nao tem essa interrupcao\n", k); if (!k) { v = s_vcb[7]; s_vcb[7] = a[1]; } SAI(v); }
+N(GetIntrMask) { A(1); SAI(s_imask); } N(SetIntrMask) { A(1); uint32_t v = s_imask; s_imask = a[0]; SAI(v); }
+N(putc) { A(2); if (a[1] < 3) debugf("%c", (int)a[0]); SAI(a[0] & 255); } N(putchar) { A(1); debugf("%c", (int)a[0]); SAI(a[0]); } N(exit) { A(1); assertf(0, "o jogo pediu para sair (%d)", (int)a[0]); }
 N(SystemError) { A(2); assertf(0, "erro de sistema do jogo: %c %d", (int)a[0], (int)a[1]); } N(GetConf) { A(3); ps1_w32(a[0], 16); ps1_w32(a[1], 4); ps1_w32(a[2], 0x801FFF00); NADA; } N(ResetEntryInt) { A(1); SAI(0); } N(HookEntryInt) { A(1); SAI(0); } 
 N(SysEnqIntRP) { A(2); SAI(0); } N(SysDeqIntRP) { A(2); SAI(0); } N(GPU_cw) { A(1); SAI(0); }       /* tratadores de interrupcao e comando solto da GPU: aqui nao ha quem os siga */
 N(strtol) { A(3); char b[64], *f; long v = a[0] ? strtol(pt_texto(a[0], b, sizeof b), &f, a[2]) : 0; if (a[1]) ps1_w32(a[1], a[0] ? a[0] + (f - b) : 0); SAI(v); }
@@ -331,7 +367,7 @@ static uint32_t s_bt[96]; N(GetB0Table) { A(1); SAI((uint32_t)s_bt); } N(GetC0Ta
 static uint32_t s_exe[2];
 static bool exe(uint32_t nome, uint32_t e, bool traz) {
     char b[128]; CdlFILE f; uint8_t *h; if (!CdSearchFile(&f, pt_texto(nome, b, sizeof b)) || !(h = malloc(f.size + 2048))) return false; disco_setores(CdPosToInt(&f.pos), (f.size + 2047) / 2048, h); bool ok = !memcmp(h, "PS-X EXE", 8); uint32_t x[10]; for (int i = 0; ok && i < 10; i++) { const uint8_t *q = h + 16 + i * 4; x[i] = q[0] | q[1] << 8 | q[2] << 16 | (uint32_t)q[3] << 24; if (e) ps1_w32(e + i * 4, x[i]); }
-    if (ok && traz) { s_exe[0] = x[0]; s_exe[1] = x[8]; ps1aot_load(x[2], h + 2048, (x[3] + 3) & ~3); ponte_liga(); } free(h); return ok;
+    if (ok && traz) { s_exe[0] = x[0]; s_exe[1] = x[8]; ps1aot_load(x[2], h + 2048, (x[3] + 3) & ~3); } free(h); return ok;
 }
 static void corre(uint32_t pc, uint32_t sp, uint32_t x, uint32_t y) { ponte_liga(); traduzida(pc); s_fundo--; ps1aot_call(pc, sp ? sp : 0x801FFF00, x, y, 0, 0); s_fundo++; }
 N(LoadTest) { A(2); SAI(exe(a[0], a[1], false)); } N(Load) { A(2); SAI(exe(a[0], a[1], true)); } N(Exec) { A(3); Ps1Cpu g = *c; corre(ps1_r32(a[0]), ps1_r32(a[0] + 32) + ps1_r32(a[0] + 36), a[1], a[2]); uint32_t r = c->gpr[2]; *c = g; SAI(r); }
@@ -348,8 +384,15 @@ void ponte_init(const PonteCfg *cfg) {
     if (C.cartao) cartao_init(C.cartao);
     ctl_init(); if (!C.disco) C.disco = "rom:/d"; disco_init(C.disco); for (int i = 0; ponte_residentes[i]; i++) {}
 }
+/* contador do PS1 com aviso: vence no meio da conta do jogo, como a interrupcao de la */
+static timer_link_t *s_rel; static int s_tenta;
+static void venceu(int o) { if (ps1aot_pede_aviso() || ++s_tenta > 20) stop_timer(s_rel); else s_rel->set = TICKS_FROM_US(200); }        /* o jogo estava dentro do kit: a saida dele ja confere os contadores; senao, tenta de novo logo */
+static void agenda(uint32_t t) { if (t < TICKS_FROM_US(100)) t = TICKS_FROM_US(100); if (!s_rel) { timer_init(); s_rel = new_timer(t, TF_CONTINUOUS | TF_DISABLED, venceu); } stop_timer(s_rel); s_tenta = 0; start_timer(s_rel, t, TF_CONTINUOUS, venceu); }
+extern void (*bios64_agenda)(uint32_t ticks);
 void ponte_roda(void) {
+    bios64_agenda = agenda;
     const char *q = C.exe ? C.exe : ponte_exe; int n; uint8_t *e = disco_carrega(q, &n); assertf(e, "ponte: o disco nao tem %s", q); const uint8_t *h = e + 16; uint32_t x[4]; for (int i = 0; i < 4; i++) x[i] = h[i * 4] | h[i * 4 + 1] << 8 | h[i * 4 + 2] << 16 | (uint32_t)h[i * 4 + 3] << 24;
     ps1aot_load(x[2], e + 2048, (n - 2048 < (int)x[3] ? n - 2048 : (int)x[3]) & ~3); free(e); for (int i = 0; ponte_residentes[i]; i++) ps1aot_bind(ponte_residentes[i]);
+    ponte_liga();      /* o executavel do disco pode ser so um carregador: o programa principal se liga quando chegar na memoria */
     ps1aot_call(ponte_entrada ? ponte_entrada : x[0], ponte_pilha, 0, 0, 0, 0); assertf(0, "ponte: a funcao principal do jogo voltou");
 }

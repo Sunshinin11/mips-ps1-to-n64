@@ -61,15 +61,15 @@ python3 translate.py jogo.json build/
 
 | Campo | O que é |
 |---|---|
-| `file`, `base` | Arquivo e endereço de carga. Em `PS-X EXE`, base e entrada saem do cabeçalho |
+| `file`, `base` | Arquivo e endereço de carga. Em `PS-X EXE`, base e entrada saem do cabeçalho. Se a base não combina com o código, o tradutor para e mostra a certa |
 | `entry`, `functions` | Endereços de funções conhecidas |
 | `gp` | Valor do `$gp` da imagem, se ela usar |
-| `resident` | A imagem fica sempre na memória |
-| `limit` | Fim do código, quando outra imagem carrega por cima do final desta |
+| `resident` | A imagem fica sempre na memória. Pode haver mais de uma: um carregador que traz o jogo e sai também entra aqui |
+| `limit` | Fim do código, quando outra imagem carrega por cima do final desta. Sem ele, o tradutor procura sozinho onde o código acaba |
 | `native` | Funções do jogo trocadas por C: `void f(Ps1Cpu *cpu)`, com argumentos em `gpr[4]` a `gpr[7]` e retorno em `gpr[2]` |
 | `full_state` | Funções de `native` que precisam de todos os registradores |
 | `setsp` | Endereço do `SetSp` da biblioteca do PS1, se houver |
-| `gte` | `true` traduz também as instruções do GTE; [o que compilar junto](gte) |
+| `gte` | `true` traduz também as instruções do GTE. Com `ponte`, já vem ligado; [o que compilar junto](gte) |
 
 Sai um `.S` por imagem, com uma seção por função e a tabela `ps1aot_NOME`. Na ROM:
 
@@ -178,15 +178,15 @@ python3 translate.py game.json build/
 
 | Field | Meaning |
 |---|---|
-| `file`, `base` | File and load address. For `PS-X EXE`, base and entry come from the header |
+| `file`, `base` | File and load address. For `PS-X EXE`, base and entry come from the header. If the base does not match the code, the translator stops and shows the right one |
 | `entry`, `functions` | Addresses of known functions |
 | `gp` | The image's `$gp` value, if it uses one |
-| `resident` | The image is always in memory |
-| `limit` | End of the code, when another image loads over this one's tail |
+| `resident` | The image is always in memory. There may be more than one: a loader that brings in the game and leaves counts too |
+| `limit` | End of the code, when another image loads over this one's tail. Without it, the translator looks for the end of the code by itself |
 | `native` | Game functions replaced by C: `void f(Ps1Cpu *cpu)`, arguments in `gpr[4]` to `gpr[7]`, result in `gpr[2]` |
 | `full_state` | `native` functions that need every register |
 | `setsp` | Address of the PS1 library's `SetSp`, if present |
-| `gte` | `true` also translates GTE instructions; [what to compile with it](gte) |
+| `gte` | `true` also translates GTE instructions. On by default with `ponte`; [what to compile with it](gte) |
 
 You get one `.S` per image, with one section per function and the `ps1aot_NAME` table. In the ROM:
 

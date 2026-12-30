@@ -1,6 +1,6 @@
 # mips-ps1-to-n64
 
-![Versão](https://img.shields.io/badge/vers%C3%A3o-0.17.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
+![Versão](https://img.shields.io/badge/vers%C3%A3o-0.18.0-c8102e) ![Plataforma](https://img.shields.io/badge/PS1-para%20N64-2b2b2b) ![SDK](https://img.shields.io/badge/SDK-libdragon-e03c31) ![Dados](https://img.shields.io/badge/dados%20de%20jogo-n%C3%A3o%20inclusos-52525b)
 
 🇧🇷 Português | [🇺🇸 English](#english)
 
@@ -28,7 +28,7 @@ python3 converte.py jogo.json ../meu-projeto
 
 Sai uma pasta de projeto em arquivos soltos: código traduzido, arquivos do CD iguais aos originais, som em WAV e filmes no formato original. Nada é comprimido e nenhuma ROM é montada. O `LEIAME.md` da pasta mostra onde fica cada ajuste. O JSON está em [TRADUTOR.md](TRADUTOR.md).
 
-**Jogos que já passaram por ele**, no emulador ares-64: Resident Evil 3 (da abertura até a primeira cena), Chrono Trigger (da abertura até o quarto do Crono, com música, diálogo e controle) e Hercules (do menu até o meio da primeira fase). Nenhum foi jogado do começo ao fim.
+**Jogos que já passaram por ele**, no emulador ares-64: Resident Evil 3 (da abertura até a primeira cena), Chrono Trigger (da abertura até o quarto do Crono, com música, diálogo e controle), Hercules (do menu até o meio da primeira fase), Diablo (dos filmes de abertura até a masmorra, com som, combate, inventário e gravação), Tekken 3 (do título até lutas do Arcade) e Castlevania: Symphony of the Night (do título até a luta com o Drácula no prólogo). Nenhum foi jogado do começo ao fim.
 
 ## Módulos
 
@@ -88,6 +88,7 @@ Cada pasta de [`examples/`](examples) vira uma ROM com `make N64_INST=/caminho/d
 ## O que falta
 
 - Testar em N64 real.
+- Kanji na fonte da BIOS (`Krom2RawAdd`): há letras, números, símbolos, hiragana e katakana.
 - Baratear os pontos que misturam ossos no `malha`.
 - Modulação entre vozes no `som` e `SetDrawStp` no `desenho`.
 - Rodar no emulador e no console as bibliotecas novas, até aqui conferidas só no computador ([lista](BIBLIOTECAS.md#conferido)).
@@ -123,7 +124,7 @@ python3 converte.py game.json ../my-project
 
 It writes a project folder of loose files: translated code, CD files identical to the originals, sound as WAV and movies in their original format. Nothing is compressed and no ROM is built. The `LEIAME.md` inside shows where each setting lives.
 
-**Games it has converted**, on the ares-64 emulator: Resident Evil 3 (from the intro to the first scene), Chrono Trigger (from the intro to Crono's room, with music, dialogue and controls) and Hercules (from the menu to midway through the first level). None has been played from start to finish.
+**Games it has converted**, on the ares-64 emulator: Resident Evil 3 (from the intro to the first scene), Chrono Trigger (from the intro to Crono's room, with music, dialogue and controls), Hercules (from the menu to midway through the first level), Diablo (from the opening movies to the dungeon, with sound, combat, inventory and saving), Tekken 3 (from the title to Arcade fights) and Castlevania: Symphony of the Night (from the title to the prologue fight with Dracula). None has been played from start to finish.
 
 ## Modules
 
@@ -183,6 +184,7 @@ Each folder in [`examples/`](examples) becomes a ROM with `make N64_INST=/path/t
 ## What is missing
 
 - Testing on a real N64.
+- Kanji in the BIOS font (`Krom2RawAdd`): it has letters, numbers, symbols, hiragana and katakana.
 - Cheaper vertices that blend bones in `malha`.
 - Voice modulation in `som` and `SetDrawStp` in `desenho`.
 - Running the new libraries on the emulator and the console; so far they were only checked on a computer ([list](BIBLIOTECAS.md#english)).

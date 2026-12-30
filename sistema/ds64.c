@@ -97,8 +97,8 @@ DslCB DsReadCallback(DslCB f) { DslCB a = s_rc; s_rc = f; return a; }
 void DsReadBreak(void) { s_n = 0; para(); }
 int DsReadFile(char *n, unsigned long *d, int nb) { DslFILE f; if (!DsSearchFile(&f, n)) return 0; if (!nb || nb > (int)f.size) nb = f.size; DsRead(&f.pos, (nb + 2047) / 2048, d, DslModeSpeed); if (s_rc) s_rc(DslComplete, s_res); return nb; }
 struct EXEC *DsReadExec(char *n) { debugf("ds64: DsReadExec(%s): codigo do PS1 nao roda aqui; compile o modulo junto com o port\n", n); return NULL; }
-/* DsStartReadySystem: a biblioteca entrega cada setor inteiro a funcao do jogo */
-static void pronto(uint8_t i, uint8_t *r) { if (!s_pr) return; DsGetSector(s_buf, (s_fim - s_pos) / 4); s_pr(i, r, s_buf); }
+/* DsStartReadySystem: a biblioteca le so o cabecalho do setor (3 palavras, quando o modo o traz), sem o aviso de dado pronto; os dados quem le e a funcao do jogo */
+static void pronto(uint8_t i, uint8_t *r) { if (!s_pr) return; if (s_modo & DslModeSize1) { void (*d)(void) = s_cd; s_cd = NULL; DsGetSector(s_buf, 3); s_cd = d; } s_pr(i, r, s_buf); }
 int DsStartReadySystem(DslRCB f, int n) { s_pr = f; DsReadyCallback(pronto); return 1; }
 void DsEndReadySystem(void) { s_pr = NULL; DsReadyCallback(NULL); }
 int DsReadySystemMode(int m) { return 0; }

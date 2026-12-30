@@ -454,7 +454,7 @@ D2G_Cmd_Tex8:
 
     #############################################################
     # PAC_Cmd_Pacote (7, 16 bytes): um poligono do PS1, buscado direto na lista do jogo.
-    # a0: bit 0 quadrilatero, 1 cor por canto, 2 textura, 3 sem luz (cor cheia); a1: endereco fisico da palavra de cor
+    # a0: bit 0 quadrilatero, 1 cor por canto, 2 textura, 3 sem luz (cor cheia), 4 luz forte (conta de dois passos: 192 do PS1 = 255); a1: endereco fisico da palavra de cor
     # a2: pagina (bit 15 = textura de 8 bits ja presa) | paleta; a3: umin | vmin | largura | altura
     # Palavras do PS1 (a memoria guarda cada palavra ja no valor certo): cor = codigo B G R; XY = y | x; UV = (paleta ou pagina) | v u
     #############################################################
@@ -482,13 +482,26 @@ PAC_Cmd_Pacote:
     andi a0, v0, 1
     addiu a0, a0, 3              # cantos
     li t7, -1                    # cor cheia
+    andi t0, v0, 16
+    beqz t0, PAC_Cor
+    nop
+    lui t7, 0xAAAA               # luz forte: 128 do PS1 = 170
+    ori t7, t7, 0xAAFF
 PAC_Cor:
     andi t0, v0, 8
     bnez t0, PAC_Canto
     luv $v01, 0,s2           # dobra a cor, com teto: 128 do PS1 = 255
     beqz s1, 5f                  # sem textura a cor vale como esta
     vaddc $v02, vzero, vzero
-    vadd $v01, $v01, $v01
+    andi t0, v0, 16
+    beqz t0, 6f
+    li t1, 0x5555
+    mtc2 t1, $v03.e0
+    vmudm $v02, $v01, $v03.e0    # um terco
+    vadd $v01, $v01, $v02
+    j 5f
+    nop
+6:  vadd $v01, $v01, $v01
 5:  li t2, %lo(PAC_COR)
     suv $v01, 0,t2
     lbu t0, %lo(PAC_COR) + 3
